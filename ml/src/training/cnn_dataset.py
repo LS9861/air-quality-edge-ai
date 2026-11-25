@@ -191,6 +191,79 @@ def make_loaders(
     return train_loader, test_loader
 
 
+def channel_report(data: CNNData) -> str:
+    """Per-channel diagnostics: the pre-flight check before training.
+
+    Catches the failure modes that silently ruin a run:
+      * a DEAD channel (std ~0 in the raw data) contributes only noise;
+      * a channel whose normalised values blow far outside +/-4, usually a
+        single outlier sensor reading;
+      * a channel that is constant across all classes carries no signal, so
+        the model learns nothing from it (and it wastes quantisation range).
+    """
+    # Undo normalisation to recover raw-scale statistics for the train split.
+    raw_train = data.X_train * data.std[None, :, None] + data.mean[None, :, None]
+
+    lines = [
+        f"{'channel':<12} {'mean':>10} {'std':>10} {'min':>10} {'max':>10}"
+        f" {'z-min':>8} {'z-max':>8}  flag"
+    ]
+    lines.append("-" * len(lines[0]))
+
+    for c, name in enumerate(data.feature_cols):
+        raw = raw_train[:, c, :]
+        r_mean = float(raw.mean())
+        r_std = float(raw.std())
+        r_min = float(raw.min())
+        r_max = float(raw.max())
+        z = data.X_train[:, c, :]
+        z_min, z_max = float(z.min()), float(z.max())
+
+        flags = []
+        if r_std < 1e-6:
+            flags.append("DEAD(std=0)")
+        elif r_std < 1e-3:
+            flags.append("near-constant")
+        if z_max > 4.0 or z_min < -4.0:
+            flags.append("outlier")
+        flag = ",".join(flags) if flags else "ok"
+
+        lines.append(
+            f"{name:<12} {r_mean:>10.3f} {r_std:>10.3f} {r_min:>10.3f} "
+            f"{r_max:>10.3f} {z_min:>8.2f} {z_max:>8.2f}  {flag}"
+        )
+
+    dead = [n for n, s in zip(data.feature_cols, data.std) if s < 1e-6]
+    if dead:
+        lines.append("")
+        lines.append(
+            f"NOTE: {len(dead)} channel(s) had zero variance in TRAIN "
+            f"{dead} - std clamped to 1.0, they carry no signal."
+        )
+    return "\n".join(lines)
+
+
+def class_separability(data: CNNData) -> str:
+    """Mean of each channel per class, on the raw scale.
+
+    If two classes have near-identical channel means, no amount of training
+    will separate them - that is a data problem, not a model problem.
+    """
+    raw_train = data.X_train * data.std[None, :, None] + data.mean[None, :, None]
+    header = f"{'class':<12} " + " ".join(
+        f"{n[:9]:>9}" for n in data.feature_cols
+    )
+    lines = [header, "-" * len(header)]
+    for i, name in enumerate(data.class_names):
+        mask = data.y_train == i
+        if not mask.any():
+            lines.append(f"{name:<12} (no training windows)")
+            continue
+        means = raw_train[mask].mean(axis=(0, 2))
+        lines.append(f"{name:<12} " + " ".join(f"{m:>9.3f}" for m in means))
+    return "\n".join(lines)
+
+
 def describe(data: CNNData) -> str:
     """Human-readable summary, safe to print from any entry point."""
     lines = [
