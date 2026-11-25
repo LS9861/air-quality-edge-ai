@@ -98,6 +98,8 @@ dataset.load_all()  ->  clean()  ->  select_feature_columns()
 | `training/model.py` | `AirQualityCNN1D` — 2 conv blocks, global avg pool, linear. **1,363 params**, TFLM-legal ops only. |
 | `training/cnn_dataset.py` | CSVs → normalised `(channels, timesteps)` tensors; reuses `split.py` so both pipelines split identically. |
 | `training/cnn_train.py` | Adam + early stopping, honest evaluation, saves `.pt` + metrics JSON and the normalisation mean/std. |
+| `training/export_tflite.py` | `.pt` → ONNX (opset 17) → onnx2tf → float32 TFLite → **int8** TFLite, every stage gated. |
+| `training/inspect_tflite.py` | Confirms every op has a TFLM kernel; prints the firmware constants. |
 
 ```powershell
 # self-test the network (shapes + parameter count, no data needed)
@@ -106,30 +108,55 @@ python -m ml.src.training.model
 # train (honest: whole recordings held out)
 python -m ml.src.training.cnn_train --data-root data/raw --split-by-file
 
-# mechanics check only (leaky window split - number is NOT a result)
-python -m ml.src.training.cnn_train --data-root data/raw --stride 25
+# export to TFLite (needs tensorflow + onnx2tf; training does not)
+python -m ml.src.training.export_tflite --data-root data/raw --split-by-file
+
+# verify ops + dump firmware constants
+python -m ml.src.training.inspect_tflite --path ml/artifacts/tflite/air_quality_cnn_int8.tflite
 ```
 
-Design notes worth knowing before tweaking:
+### Export chain — verified end-to-end
 
-- **Why the reshape exists.** `build_windows_with_source` flattens a window
-  row-major (all features of t0, then t1, …). The CNN wants the transpose of
-  that: `(n, channels, window)`. `cnn_dataset._flat_to_channels` does it.
-- **`window_size` is baked in** via the pool chain; `_pooled = window_size // 4`.
-  Global average pooling keeps the dense input at 16 regardless of window size,
-  but the checkpoint still records the size it was trained on.
-- **Normalisation lives outside the network** (mean/std saved to the
-  checkpoint), so the firmware applies the same transform in C++. This is the
-  same split of responsibility as motor-health.
-- **Markers are honest by construction:** the training loop prints a leak
-  warning for `--split-by-file` refusal or window splits, and reports
-  `unseen_test_windows`.
+Measured on synthetic data (3 files/class, `--split-by-file`):
+
+| Stage | Gate | Result |
+|---|---|---|
+| torch → ONNX | max abs diff vs PyTorch | `2.4e-07` |
+| ONNX → float32 TFLite | max abs diff vs PyTorch | `2.4e-07` |
+| float32 → int8 | test accuracy | **1.0000 vs 1.0000** (no loss) |
+| size | `.tflite` bytes | **5.7 KB** int8 (8.2 KB float32) |
+
+The int8 graph, read from the flatbuffer (1 subgraph, 9 operators):
+
+```
+TRANSPOSE → RESHAPE → CONV_2D → MAX_POOL_2D → CONV_2D → MAX_POOL_2D
+         → RESHAPE → AVERAGE_POOL_2D → FULLY_CONNECTED
+```
+
+Every op has a TFLite Micro reference kernel. No `QUANTIZE`/`DEQUANTIZE` in the
+graph, because the model is pure int8 in / int8 out.
+
+Three conversion traps this script handles that a naive port would not:
+
+1. **`onnx2tf` emits both `*_float16.tflite` and `*_float32.tflite`.** Taking
+   `glob()[0]` silently quantizes from float16. `export_tflite.py` selects
+   float32 explicitly; the error drops from `4.3e-05` to `1.5e-08`.
+2. **The host interpreter reports a fake `DELEGATE` op** (its XNNPACK CPU
+   delegate). It is not in the file the MCU reads. `inspect_tflite.py` parses
+   the flatbuffer directly so the op list is what TFLM actually executes.
+3. **`BuiltinOperator` in this TF build is neither an `IntEnum` nor exposes
+   `Name()`**, so op ids are decoded through an explicit table.
+
+⚠️ **The accuracy gate is only as honest as the split.** Export re-runs
+`build_cnn_data` with the same flags, so `--split-by-file` must be passed to
+*export* as well as *train*, otherwise the int8 accuracy check runs on a
+leaky split and stops meaning anything.
 
 ### Status of the two paths
 
-| | RandomForest (`run_pipeline.py`) | 1D-CNN (`training/cnn_train.py`) |
+| | RandomForest (`run_pipeline.py`) | 1D-CNN (`training/`) |
 |---|---|---|
-| Runs on ESP32 | ❌ no export path | ✅ TFLite-exportable (step 5) |
+| Runs on ESP32 | ❌ no export path | ✅ verified int8 TFLite |
 | Honest split | ✅ `--split-by-file` | ✅ `--split-by-file` |
 | Trains on current data | ✅ (meaningless) | ✅ (meaningless) |
 | Real accuracy known | ❌ | ❌ — needs 2–3 files/class |
@@ -140,9 +167,10 @@ synthetic files/class and `--split-by-file` it reaches 1.00 held-out accuracy
 recording per class — `--split-by-file` correctly refuses, and the leaky
 window split reaches 1.00, which proves nothing. **Collect recordings first.**
 
-Still to build (steps 5–7): `export_tflite.py` (torch → ONNX opset 17 →
-onnx2tf → int8), `generate_model_header.py`, `generate_norm_params.py`, and
-firmware inference with a rolling 50-sample buffer.
+Still to build (steps 6–7): `generate_model_header.py` (`.tflite` → C array)
+and `generate_norm_params.py` (`mean`/`std` → C header), then firmware
+inference with a rolling 50-sample buffer.
+
 
 ## How it works
 
