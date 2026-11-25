@@ -48,6 +48,34 @@ python ml/run_pipeline.py --data-root data/raw
 | `--stride` | `50` | Step between windows (smaller = more overlapping samples) |
 | `--model` | `random_forest` | `random_forest` \| `logistic_regression` \| `svm` |
 | `--test-size` | `0.25` | Fraction held out for evaluation |
+| `--split-by-file` | off | Hold out **whole recordings** for an honest estimate (needs ≥2 files/class) |
+
+## Honest evaluation: `--split-by-file`
+
+By default the split is **per window**. When a class has a single recording,
+train and test windows come from the *same* session, so accuracy is inflated and
+meaningless. Use `--split-by-file` to hold out entire recordings:
+
+```powershell
+python ml/run_pipeline.py --data-root data/raw --split-by-file
+```
+
+Rules of the file-level split (implemented in `src/split.py`, tested in
+`tests/test_split.py`):
+
+- No recording ever appears on both sides of the split.
+- Each class keeps at least one recording in train; never more than half the
+  class's files move to test, so the split stays balanced even at extreme
+  `--test-size`.
+- A class with only **one** recording cannot be file-split — the pipeline stops
+  with a clear error and tells you to collect more sessions.
+- The run prints the exact train/test files, so a held-out session that gets
+  misclassified is easy to trace.
+
+⚠️ **Rule of thumb:** this pipeline is only trustworthy once you have **2–3
+recordings per class**. Until then, treat any accuracy number as a mechanics
+check, not a result.
+
 
 ## How it works
 
@@ -58,8 +86,11 @@ python ml/run_pipeline.py --data-root data/raw
    - Selects features = **all numeric columns minus `drop_columns`** (e.g. timestamp).
    - Slices each recording into sliding windows (approach B) so windows never span
      two files; flattens each `window_size × n_features` window into one vector.
-3. **Train** (`src/train.py`) — train/test split, `StandardScaler` + estimator,
-   saves `model.joblib` plus metadata (feature order, class names, window params).
+
+
+3. **Train** (`src/train.py`) — splits (file- or window-level), `StandardScaler`
+   + estimator, saves `model.joblib` plus metadata (feature order, class names,
+   window params, split mode). Returns per-class recall and the held-out files.
 4. **Evaluate** — prints accuracy, classification report, and confusion matrix.
 
 ## Genericity check

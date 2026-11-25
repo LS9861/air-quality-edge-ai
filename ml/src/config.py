@@ -57,6 +57,15 @@ class PipelineConfig:
     # ---- Train / test split ----
     test_size: float = 0.25
     random_state: int = 42
+    # How to split. "window" = random split over windows (DEFAULT, legacy):
+    #   LEAKS between overlapping/adjacent windows of the same recording, and
+    #   with one file per class it is meaningless. Use "file" for honest numbers.
+    split_mode: str = "window"
+    # With split_mode="file": rows trimmed from the START and END of every
+    # recording before windowing. Sessions are chronological, so the first/last
+    # rows of two back-to-back recordings are physically adjacent in time; the
+    # guard removes that boundary bleed. Applied only for file-level splits.
+    guard_rows: int = 0
 
     # ---- Model ----
     # Supported types: random_forest, logistic_regression, svm
