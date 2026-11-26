@@ -102,6 +102,99 @@ def split_by_file(
     )
 
 
+def split_by_file_three_way(
+    y: np.ndarray,
+    sources: np.ndarray,
+    val_size: float,
+    test_size: float,
+    random_state: int,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, List[str]]]:
+    """Split into train/val/test where every side gets WHOLE files.
+
+    Why this exists: using the test set as the early-stopping signal makes the
+    reported accuracy optimistic, because the epoch is chosen by looking at the
+    very data used to score the model. With only a handful of files the effect
+    is large - the same configuration can score 100% or 53% depending on where
+    the loss happens to dip.
+
+    Layout per class with n files:
+      n >= 5 : 1 test, 1 val, rest train
+      n == 4 : 1 test, 1 val, 2 train
+      n == 3 : 1 test, 1 val, 1 train
+      n == 2 : 1 test, 1 train  (no val; caller must disable early stopping)
+      n == 1 : impossible - raise
+
+    Returns (train_idx, val_idx, test_idx, info) with
+    info = {"train": [...], "val": [...], "test": [...]}.
+    """
+    if len(sources) != len(y):
+        raise ValueError("sources and y must have the same length")
+
+    rng = np.random.default_rng(random_state)
+    train_idx: List[int] = []
+    val_idx: List[int] = []
+    test_idx: List[int] = []
+    info: Dict[str, List[str]] = {"train": [], "val": [], "test": []}
+
+    thin = []
+    for cls in np.unique(y):
+        cls_idx = np.flatnonzero(y == cls)
+        cls_sources = sources[cls_idx]
+        files = list(dict.fromkeys(cls_sources))  # unique, stable order
+        n = len(files)
+        if n < 2:
+            thin.append(str(cls))
+            continue
+
+        files = [files[i] for i in rng.permutation(n)]
+
+        # Reserve one file for test and (when possible) one for val.
+        n_test = 1
+        n_val = 1 if n >= 3 else 0
+
+        # Respect the requested proportions only as a tie-break: with 3-5 files
+        # per class the hard constraint (each side non-empty) dominates.
+        if n >= 6:
+            n_test = max(1, int(round(test_size * n)))
+            n_val = max(1, int(round(val_size * n)))
+            while n - n_test - n_val < 2:  # always leave 2 files to train
+                if n_test >= n_val and n_test > 1:
+                    n_test -= 1
+                elif n_val > 1:
+                    n_val -= 1
+                else:
+                    break
+
+        for f in files[:n_test]:
+            test_idx.extend(cls_idx[cls_sources == f].tolist())
+            info["test"].append(f)
+        for f in files[n_test:n_test + n_val]:
+            val_idx.extend(cls_idx[cls_sources == f].tolist())
+            info["val"].append(f)
+        for f in files[n_test + n_val:]:
+            train_idx.extend(cls_idx[cls_sources == f].tolist())
+            info["train"].append(f)
+
+    if thin:
+        raise ValueError(
+            "A file-level split needs >= 2 recordings per class; these have "
+            f"only one: {thin}. Collect more sessions (target 3+ files/class)."
+        )
+    if not test_idx:
+        raise ValueError("Three-way file split produced an EMPTY test set.")
+    if not val_idx:
+        raise ValueError("Three-way file split produced an EMPTY val set.")
+    if not train_idx:
+        raise ValueError("Three-way file split produced an EMPTY train set.")
+
+    return (
+        np.array(sorted(train_idx), dtype=int),
+        np.array(sorted(val_idx), dtype=int),
+        np.array(sorted(test_idx), dtype=int),
+        info,
+    )
+
+
 def source_counts(y: np.ndarray, sources: np.ndarray) -> Dict[str, int]:
     """Number of distinct source files per class index (as {label_idx_str: n})."""
     out: Dict[str, int] = {}

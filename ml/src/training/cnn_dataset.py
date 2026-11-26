@@ -36,12 +36,17 @@ from torch.utils.data import DataLoader, TensorDataset
 from ..config import PipelineConfig
 from ..dataset import load_all
 from ..preprocess import build_windows_with_source, clean, select_feature_columns
-from ..split import split_by_file, split_random
+from ..split import split_by_file, split_by_file_three_way, split_random
 
 
 @dataclass
 class CNNData:
-    """Everything the training loop and the export step need."""
+    """Everything the training loop and the export step need.
+
+    With a three-way split, `X_test` is the untouched final test set and
+    `X_val` is the early-stopping set. When `X_val` is empty the caller must
+    disable early stopping (or fall back to using test, which is dishonest).
+    """
 
     X_train: np.ndarray          # (n_train, channels, window_size) float32
     y_train: np.ndarray          # (n_train,) int64
@@ -52,6 +57,9 @@ class CNNData:
     mean: np.ndarray             # (channels,) float32, from TRAIN windows
     std: np.ndarray              # (channels,) float32, from TRAIN windows
     split_mode: str
+    X_val: Optional[np.ndarray] = None
+    y_val: Optional[np.ndarray] = None
+    val_files: List[str] = field(default_factory=list)
     train_files: List[str] = field(default_factory=list)
     test_files: List[str] = field(default_factory=list)
     unseen_test_windows: int = 0
@@ -67,6 +75,10 @@ class CNNData:
     @property
     def n_classes(self) -> int:
         return len(self.class_names)
+
+    @property
+    def has_val(self) -> bool:
+        return self.X_val is not None and len(self.X_val) > 0
 
 
 def _flat_to_channels(X_flat: np.ndarray, n_features: int,
@@ -107,6 +119,9 @@ def build_cnn_data(
     )
 
     # ---- split (identical logic to the sklearn pipeline) ----
+    val_idx = None
+    val_files: List[str] = []
+
     if cfg.split_mode == "file":
         # Pre-empt the split's own error with one that names the thin classes.
         counts_per_class = {
@@ -122,11 +137,22 @@ def build_cnn_data(
                 "(target 2-3 files/class) or drop --split-by-file for a "
                 "leaky mechanics check."
             )
-        train_idx, test_idx, info = split_by_file(
-            y, sources, cfg.test_size, cfg.random_state
-        )
-        train_files = sorted(info["train"])
-        test_files = sorted(info["test"])
+
+        if cfg.three_way:
+            # Honest: val is separate from test, so early stopping cannot peek
+            # at the data used for the final score.
+            train_idx, val_idx, test_idx, info = split_by_file_three_way(
+                y, sources, cfg.val_size, cfg.test_size, cfg.random_state
+            )
+            train_files = sorted(info["train"])
+            val_files = sorted(info["val"])
+            test_files = sorted(info["test"])
+        else:
+            train_idx, test_idx, info = split_by_file(
+                y, sources, cfg.test_size, cfg.random_state
+            )
+            train_files = sorted(info["train"])
+            test_files = sorted(info["test"])
     elif cfg.split_mode == "window":
         train_idx, test_idx = split_random(y, cfg.test_size, cfg.random_state)
         train_files = sorted(set(sources[train_idx].tolist()))
@@ -138,14 +164,20 @@ def build_cnn_data(
 
     X_train, y_train = X[train_idx], y[train_idx].astype(np.int64)
     X_test, y_test = X[test_idx], y[test_idx].astype(np.int64)
+    X_val = y_val = None
+    if val_idx is not None and len(val_idx):
+        X_val, y_val = X[val_idx], y[val_idx].astype(np.int64)
 
     # ---- per-channel normalisation, statistics from TRAIN ONLY ----
     # axis=(0,2): average over samples and time, keep the channel axis -> (C,)
     mean = X_train.mean(axis=(0, 2)).astype(np.float32)
     std = X_train.std(axis=(0, 2)).astype(np.float32)
     std[std == 0] = 1.0  # constant channel -> don't divide by zero
-    X_train = ((X_train - mean[None, :, None]) / std[None, :, None]).astype(np.float32)
-    X_test = ((X_test - mean[None, :, None]) / std[None, :, None]).astype(np.float32)
+    _norm = lambda a: ((a - mean[None, :, None]) / std[None, :, None]).astype(np.float32)
+    X_train = _norm(X_train)
+    X_test = _norm(X_test)
+    if X_val is not None:
+        X_val = _norm(X_val)
 
     train_counts = np.bincount(y_train, minlength=len(class_names))
     unseen = int((train_counts[y_test] == 0).sum())
@@ -160,6 +192,9 @@ def build_cnn_data(
         mean=mean,
         std=std,
         split_mode=cfg.split_mode,
+        X_val=X_val,
+        y_val=y_val,
+        val_files=val_files,
         train_files=train_files,
         test_files=test_files,
         unseen_test_windows=unseen,
@@ -173,8 +208,12 @@ def make_loaders(
     data: CNNData,
     batch_size: int = 32,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader]:
-    """Wrap the arrays in shuffled train / ordered test DataLoaders."""
+) -> Tuple[DataLoader, DataLoader, Optional[DataLoader]]:
+    """Wrap the arrays in shuffled train / (val) / ordered test DataLoaders.
+
+    Returns (train, test, val). `val` is None when the split has no validation
+    files, in which case the caller must not early-stop on `test`.
+    """
     g = torch.Generator()
     g.manual_seed(seed)
 
@@ -188,7 +227,14 @@ def make_loaders(
         train_ds, batch_size=batch_size, shuffle=True, generator=g, drop_last=False
     )
     test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False)
-    return train_loader, test_loader
+
+    val_loader = None
+    if data.has_val:
+        val_ds = TensorDataset(
+            torch.from_numpy(data.X_val), torch.from_numpy(data.y_val)
+        )
+        val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+    return train_loader, test_loader, val_loader
 
 
 def channel_report(data: CNNData) -> str:
@@ -273,8 +319,11 @@ def describe(data: CNNData) -> str:
         f"Split mode: {data.split_mode}",
         f"X_train {tuple(data.X_train.shape)}   X_test {tuple(data.X_test.shape)}",
         f"  train files: {data.train_files}",
-        f"  test  files: {data.test_files}",
     ]
+    if data.has_val:
+        lines.append(f"X_val   {tuple(data.X_val.shape)}")
+        lines.append(f"  val   files: {data.val_files}")
+    lines.append(f"  test  files: {data.test_files}")
     per_class = {
         name: int((data.y_train == i).sum()) for i, name in enumerate(data.class_names)
     }

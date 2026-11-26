@@ -49,8 +49,10 @@ class CNNResult:
     n_channels: int
     split_mode: str
     train_files: List[str] = field(default_factory=list)
+    val_files: List[str] = field(default_factory=list)
     test_files: List[str] = field(default_factory=list)
     unseen_test_windows: int = 0
+    n_val: int = 0
 
 
 def _evaluate(
@@ -100,7 +102,16 @@ def train_cnn(
     np.random.seed(seed)
 
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    train_loader, test_loader = make_loaders(data, batch_size=batch_size, seed=seed)
+    train_loader, test_loader, val_loader = make_loaders(
+        data, batch_size=batch_size, seed=seed
+    )
+    # Early stopping watches VAL when it exists. Falling back to TEST would
+    # choose the epoch using the data we then report as accuracy, so we only
+    # do that for the legacy two-way split (and say so).
+    early_stop_loader = val_loader if val_loader is not None else test_loader
+    if val_loader is None:
+        print("[note] no validation files in this split; early stopping falls "
+              "back to TEST - reported accuracy will be optimistic.")
 
     model = build_model(
         in_channels=data.n_channels,
@@ -131,7 +142,7 @@ def train_cnn(
             running += loss.item() * x.size(0)
         train_loss = running / max(len(train_loader.dataset), 1)
 
-        _, _, val_loss = _evaluate(model, test_loader, dev)
+        _, _, val_loss = _evaluate(model, early_stop_loader, dev)
         history.append(
             {"epoch": epoch, "train_loss": train_loss, "val_loss": float(val_loss)}
         )
@@ -180,6 +191,7 @@ def train_cnn(
             "std": data.std,
             "split_mode": data.split_mode,
             "train_files": data.train_files,
+            "val_files": data.val_files,
             "test_files": data.test_files,
         },
         output_path,
@@ -200,8 +212,10 @@ def train_cnn(
         n_channels=data.n_channels,
         split_mode=data.split_mode,
         train_files=data.train_files,
+        val_files=data.val_files,
         test_files=data.test_files,
         unseen_test_windows=data.unseen_test_windows,
+        n_val=int(len(data.y_val)) if data.has_val else 0,
     )
 
     metrics_path = os.path.splitext(output_path)[0] + "_metrics.json"
@@ -224,10 +238,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="Honest evaluation: hold out WHOLE recordings (needs >=2/class)")
     p.add_argument("--guard-rows", type=int, default=None,
                    help="Rows trimmed from each recording edge (file split only)")
+    p.add_argument("--val-size", type=float, default=None,
+                   help="Fraction of files per class reserved for validation")
+    p.add_argument("--two-way", action="store_true",
+                   help="Use train/test only. Early stopping then peeks at the "
+                        "test set, so the accuracy is optimistic. Default is "
+                        "the honest three-way train/val/test split.")
     p.add_argument("--epochs", type=int, default=80)
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--patience", type=int, default=15)
+    p.add_argument("--seed", type=int, default=42,
+                   help="Random seed. Runs vary a lot on small data, so a "
+                        "good result should be reproduced with --seed.")
+    p.add_argument("--dropout", type=float, default=None)
+    p.add_argument("--weight-decay", type=float, default=None)
     return p.parse_args(argv)
 
 
@@ -246,6 +271,10 @@ def _apply_args(cfg: PipelineConfig, args: argparse.Namespace) -> PipelineConfig
         cfg.split_mode = "file"
     if args.guard_rows is not None:
         cfg.guard_rows = args.guard_rows
+    if args.val_size is not None:
+        cfg.val_size = args.val_size
+    if args.two_way:
+        cfg.three_way = False
     return cfg.resolve()
 
 
@@ -282,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
         batch_size=args.batch_size,
         lr=args.lr,
         patience=args.patience,
+        seed=args.seed,
+        dropout=args.dropout if args.dropout is not None else 0.3,
+        weight_decay=args.weight_decay if args.weight_decay is not None else 1e-3,
         output_path=out_path,
     )
     print(f"Device-independent params: {result.n_parameters:,}")

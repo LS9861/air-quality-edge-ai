@@ -66,6 +66,15 @@ class PipelineConfig:
     # rows of two back-to-back recordings are physically adjacent in time; the
     # guard removes that boundary bleed. Applied only for file-level splits.
     guard_rows: int = 0
+    # With split_mode="file": hold out a THIRD group of whole files as a
+    # validation set, so early stopping never looks at the test data.
+    # Without this, the best epoch is chosen using the very windows that are
+    # then reported as the accuracy - which is optimistic, and with few files
+    # wildly so (the same setup scores anywhere from 53% to 100%).
+    three_way: bool = True
+    # Fraction of files per class reserved for validation (used when a class
+    # has >= 6 files; below that the hard constraint of one file per side wins).
+    val_size: float = 0.2
 
     # ---- Model ----
     # Supported types: random_forest, logistic_regression, svm
