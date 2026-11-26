@@ -45,6 +45,19 @@ void display_update_env(float temp_c, float hum_pct, AirStatus status,
 
 // Compute an interim air-quality status from raw signals.
 // Thresholds are placeholders, to be tuned after real data collection.
+// Superseded by the CNN (aq_model.h) when a full window is available; kept as
+// the fallback for the first 100 s after boot and when inference is disabled.
 AirStatus display_compute_status(int mq135_raw, uint16_t pm25_atm, uint16_t n03);
+
+// Sensor-only layout, with the CNN's verdict and confidence.
+//   Temp:23.3C Hum:58%
+//   AQ: MODERATE  87%
+//   PM2.5:12 PM10:19
+//   n0.3:421 MQ:391
+//   Win:50/50
+void display_update_ml(float temp_c, float hum_pct, int mq135_raw,
+                       uint16_t pm25_atm, uint16_t pm10_atm, uint16_t n03,
+                       AirStatus status, int confidence_pct, int window_fill,
+                       int window_size);
 
 const char *display_status_text(AirStatus status);

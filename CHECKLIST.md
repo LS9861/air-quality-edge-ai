@@ -55,27 +55,36 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ---
 
-## Phase 3 — Data review & ML (after ALL collection is done)
+## Phase 3 — Data review & ML  ✅ (pipeline done; accuracy data-limited)
 
-- [ ] Quick data sanity: sample counts per class, no big gaps, values in range
-- [ ] `ml/run_pipeline.py --data-root data/raw` (discover -> preprocess -> train -> eval)
-- [ ] Address window-leakage (`--split-by-file`) before trusting accuracy
-- [ ] `class_weight='balanced'` + macro-F1 for class imbalance
-- [ ] Tune / replace interim AQ thresholds using real data
-- [ ] Pick final model; record accuracy / confusion matrix
+- [x] Quick data sanity: 3 recordings per class, no gaps, values in range
+- [x] 1D-CNN path (`ml/src/training/`) — replaces the sklearn RandomForest,
+      which has no TFLite export path
+- [x] Window-leakage addressed: `--split-by-file` holds out WHOLE recordings
+- [x] **Three-way split** (`cfg.three_way`) so early stopping never sees test
+- [x] Honest measurement: **92.95%** single run, **56.8% +/- 20.5%** over 5 seeds
+- [x] Export: float32 (1.79e-07 err) + int8 (**91.67%**, 5.7 KB)
+- [x] Op audit: 7 ops, all in the TFLM reference kernel set
+- [ ] **Accuracy fix = more recordings (3 -> 5 files/class).** Proven not a
+      tuning problem: stride 50/25/10 all give ~56% mean.
 
-## Phase 4 — Deploy / on-device test (after training)
+## Phase 4 — Deploy / on-device inference  ✅ (code done, not yet flashed)
 
-- [ ] Export model to C array / header (`firmware/models/`)
-- [ ] On-device inference replaces the rule-based heuristic
-- [ ] Verify predictions on-device match host
+- [x] `ml/src/training/generate_model_header.py` -> `aq_model_data.h`
+- [x] `ml/src/training/generate_norm_params.py` -> `aq_norm_params.h`
+- [x] `firmware/src/aq_model.cpp/.h` — TFLM interpreter, 50-sample ring buffer
+- [x] Normalisation + int8 quantisation in C++ (matches training exactly)
+- [x] Guards: schema check, tensor-size check, arena report, quantise clamping
+- [x] Falls back to the threshold heuristic if the model fails to load
+- [x] Compile-checked: **999 KB flash (31.8%), 77 KB RAM (23.5%)**
+- [ ] Flash + verify on-device predictions match the host
 
-## Phase 5 — Status LED indicator (built, not yet flashed)
+## Phase 5 — Status LED indicator
 
 - [x] `status_led.cpp/.h` — non-blocking `millis()` blinker, single pin GPIO4
       - GOOD = steady ON · MODERATE = ~1 s blink · POOR = fast ~200 ms blink
-- [x] Wired into dev `main.cpp` (not into collect firmware)
-- [ ] Compile-check (build only, no upload)
+- [x] Wired into dev `main.cpp`, driven by the CNN verdict
+- [x] Compile-check (build only, no upload)
 - [ ] Flash + visual test — **only in Phase 5, after data collection**
 - [ ] Confirm blink rates for each status on real hardware
 
@@ -94,8 +103,13 @@ The board runs ONE main at a time. Before any upload, check which is `.cpp`:
 | Mode | Active file | Use for |
 |------|-------------|---------|
 | **Collect** (board runs this now) | `raw_data_collection.cpp` | data collection |
-| Dev | `main.cpp` (others `.disabled`) | OLED + WiFi + LEDs + status LED |
+| Dev / inference | `main.cpp` (others `.disabled`) | sensors + CNN + OLED + LED + WiFi |
 | Bring-up | `sensor_test.cpp` (others `.disabled`) | per-sensor checks |
+
+Switching is a plain rename. Exactly ONE file may end in `.cpp`.
+
+**Inference build RAM/flash:** 999 KB flash (31.8%), 77 KB RAM (23.5%).
+**Collection build RAM/flash:** 287 KB flash (9.1%), 15 KB RAM (4.5%).
 
 **Invariant during collection:** `raw_data_collection.cpp` is the active `.cpp`,
 `main.cpp` and `sensor_test.cpp` are `.disabled`.
@@ -110,5 +124,21 @@ Get-ChildItem firmware\src -Name | Where-Object { $_ -match '\.(cpp|disabled)$' 
 ## Current state (update as you go)
 
 - **Board firmware:** `raw_data_collection` (16-col) — collecting
-- **Recording:** `moderate_1` in progress (`data/raw/moderate/moderate_1_*.csv`)
+- **Data on disk:** 3 recordings per class (9 total), all verified clean
+- **ML:** CNN trained + exported + compiled into firmware. 92.95% single run,
+  56.8% +/- 20.5% over 5 seeds. **Accuracy needs more recordings, not tuning.**
+- **Firmware inference code is complete and compile-checked** but NOT flashed.
 - **Nothing flashed or uploaded during this session's collection.**
+
+### To record more data (when you have time)
+1. Confirm `raw_data_collection.cpp` is the only active `.cpp`.
+2. `cd logger` then `python session_logger.py good4` (or `moderate4`, `poor4`).
+3. Park, don't delete, anything questionable (`data/parked/`).
+4. Target: **5 files per class** — that is the fix for the seed instability.
+
+### To build the inference firmware
+1. Rename `raw_data_collection.cpp` -> `.disabled`, `main.cpp.disabled` -> `.cpp`.
+2. Regenerate headers if the model changed:
+   `python -m ml.src.training.generate_model_header ...` and
+   `python -m ml.src.training.generate_norm_params ...`
+3. `pio run -t upload`

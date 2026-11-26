@@ -84,3 +84,6 @@
 #define CSV_COLUMNS 16
 #define INVALID_SENTINEL -1    // Used when sensor read fails
 #define DHT_ERROR_VALUE -999.0 // Used when DHT read fails
+// Anything at or below this is the DHT error sentinel rather than a real
+// reading (used by aq_model.cpp to substitute a neutral value).
+#define DHT_ERROR_VALUE_HALF -499.5

@@ -119,6 +119,81 @@ void display_update(float temp_c, float hum_pct, int mq135_raw,
     oled.display();
 }
 
+// Sensor-only layout driven by the CNN verdict.
+// Confidence is shown next to the label so a low-confidence guess is visibly
+// different from a certain one - important while the model is still weak.
+void display_update_ml(float temp_c, float hum_pct, int mq135_raw,
+                       uint16_t pm25_atm, uint16_t pm10_atm, uint16_t n03,
+                       AirStatus status, int confidence_pct, int window_fill,
+                       int window_size)
+{
+    if (!oled_ok)
+        return;
+
+    oled.clearDisplay();
+    oled.setTextSize(1);
+    oled.setTextColor(SSD1306_WHITE);
+
+    // ---- YELLOW band: temperature + humidity ----
+    oled.setCursor(0, 0);
+    if (temp_c <= DHT_ERROR_VALUE / 2)
+    {
+        oled.print("Temp: --.-C  Hum: --%");
+    }
+    else
+    {
+        oled.print("Temp:");
+        oled.print(temp_c, 1);
+        oled.print("C Hum:");
+        oled.print(hum_pct, 0);
+        oled.print("%");
+    }
+
+    // ---- BLUE area ----
+    bool ready = (window_fill >= window_size);
+
+    oled.setCursor(0, 18);
+    oled.print("AQ: ");
+    oled.print(display_status_text(status));
+    if (ready)
+    {
+        // "AQ: MODERATE 87%" - keep it on one 21-char line.
+        oled.print(" ");
+        oled.print(confidence_pct);
+        oled.print("%");
+    }
+
+    oled.setCursor(0, 30);
+    oled.print("PM2.5:");
+    oled.print(pm25_atm);
+    oled.print(" PM10:");
+    oled.print(pm10_atm);
+
+    oled.setCursor(0, 42);
+    oled.print("n0.3:");
+    oled.print(n03);
+    oled.print(" MQ:");
+    oled.print(mq135_raw);
+
+    // Progress through the window while filling, then a liveness counter.
+    oled.setCursor(0, 54);
+    if (!ready)
+    {
+        oled.print("Warming ");
+        oled.print(window_fill);
+        oled.print("/");
+        oled.print(window_size);
+    }
+    else
+    {
+        oled.print("Up:");
+        oled.print(millis() / 1000);
+        oled.print("s");
+    }
+
+    oled.display();
+}
+
 // Connected weather-station layout for the dev firmware.
 // Yellow band (pages 0-1): big temp + humidity.
 // Blue area: air status, local date/time, outdoor weather.
