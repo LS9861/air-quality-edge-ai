@@ -194,6 +194,98 @@ void display_update_ml(float temp_c, float hum_pct, int mq135_raw,
     oled.display();
 }
 
+// Connected weather-station layout with the CNN verdict in the AQ line.
+// Five rows into 64 px: 0 (yellow), 16, 28, 40, 52 - 12-px pitch, size 1.
+void display_update_env_ml(float temp_c, float hum_pct, AirStatus status,
+                           int confidence_pct, bool ml_ready,
+                           uint16_t n03, int mq135_raw,
+                           const DisplayEnv &env)
+{
+    if (!oled_ok)
+        return;
+
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE);
+    oled.setTextSize(1);
+
+    // ---- YELLOW band (top 16 px): Temp + Hum on one line ----
+    oled.setCursor(0, 0);
+    if (temp_c <= DHT_ERROR_VALUE / 2)
+    {
+        oled.print("Temp:--.-C Hum:--%");
+    }
+    else
+    {
+        oled.print("Temp:");
+        oled.print(temp_c, 1);
+        oled.print("C Hum:");
+        oled.print(hum_pct, 0);
+        oled.print("%");
+    }
+
+    // ---- BLUE area: 4 lines at 12-px pitch ----
+
+    // Line 1: air quality from the CNN. Confidence only once a full window
+    // has been through the model - before that the number would be fake.
+    oled.setCursor(0, 16);
+    oled.print("AQ: ");
+    oled.print(display_status_text(status));
+    if (ml_ready)
+    {
+        oled.print(' ');
+        oled.print(confidence_pct);
+        oled.print('%');
+    }
+
+    // Line 2: local date + time
+    oled.setCursor(0, 28);
+    if (env.time_valid)
+    {
+        static const char *MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        int m = (env.month >= 0 && env.month <= 11) ? env.month : 0;
+        oled.print(env.weekday);
+        oled.print(' ');
+        oled.print(env.day);
+        oled.print(' ');
+        oled.print(MONTHS[m]);
+        oled.print(' ');
+        if (env.hour < 10) oled.print('0');
+        oled.print(env.hour);
+        oled.print(':');
+        if (env.minute < 10) oled.print('0');
+        oled.print(env.minute);
+    }
+    else
+    {
+        oled.print("-- -- --- --:--");
+    }
+
+    // Line 3: named clearly, since the raw field names mean nothing on a
+    // device screen. Dust = PMS5003 count of particles >= 0.3 um per 0.1 L;
+    // this is the channel that separates the classes best.
+    // "Dust(n0.3):412" = 15 chars of the 21 that fit.
+    oled.setCursor(0, 40);
+    oled.print("Dust(n0.3):");
+    oled.print(n03);
+
+    // Line 4: gas (MQ-135 raw ADC 0-4095) followed by the outdoor weather.
+    // Bidirectional gas sources (breath, cleaning products, cooking) make this
+    // the volatile reading; dust is the stable one.
+    // "Gas(MQ):650 Out:6C" = 19 chars, fits.
+    oled.setCursor(0, 52);
+    oled.print("Gas(MQ):");
+    oled.print(mq135_raw);
+    if (env.weather_valid)
+    {
+        oled.print(" Out:");
+        oled.print(env.weather_temp, 0);
+        oled.print("C");
+    }
+
+    oled.display();
+}
+
 // Connected weather-station layout for the dev firmware.
 // Yellow band (pages 0-1): big temp + humidity.
 // Blue area: air status, local date/time, outdoor weather.

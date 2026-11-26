@@ -35,6 +35,20 @@ void display_update(float temp_c, float hum_pct, int mq135_raw,
                     uint16_t pm25_atm, uint16_t pm10_atm, uint16_t n03,
                     AirStatus status);
 
+// Connected weather-station layout for the dev firmware:
+//   Temp:23.3C Hum:58%
+//   AQ: MOD 83%
+//   Mon 14 Apr 10:42
+//   Dust(n0.3):412
+//   Gas(MQ):650 Out:6C
+// The AQ line comes from the CNN (plus a confidence %) when `ml_ready` is
+// true; otherwise it shows the class alone, which is what the threshold
+// fallback produces during the first window.
+void display_update_env_ml(float temp_c, float hum_pct, AirStatus status,
+                           int confidence_pct, bool ml_ready,
+                           uint16_t n03, int mq135_raw,
+                           const DisplayEnv &env);
+
 // Refresh the screen with the connected-weather-station layout (dev firmware):
 //   yellow: 23.3C 58%
 //   blue:   AIR: GOOD

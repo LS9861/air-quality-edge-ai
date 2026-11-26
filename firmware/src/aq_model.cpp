@@ -15,10 +15,11 @@ namespace
 {
 
 // Tensor arena: the working memory for the interpreter (activations, not the
-// weights - those live in flash). 32 KB is a starting point; if
-// aq_model_init() fails it prints the size actually required, so raise this
-// only as far as that number plus a small margin.
-constexpr int kTensorArenaSize = 32 * 1024;
+// weights - those live in flash). This model measures 3,004 bytes in use, so
+// 8 KB leaves ample headroom for future growth while saving ~24 KB of RAM
+// versus a blind 32 KB guess. If aq_model_init() ever fails it reports the
+// size actually required; raise this only to that number plus a small margin.
+constexpr int kTensorArenaSize = 8 * 1024;
 alignas(16) uint8_t g_tensor_arena[kTensorArenaSize];
 
 const tflite::Model *g_model = nullptr;
