@@ -181,10 +181,31 @@ void loop()
     {
         lastDisplay = millis();
 
-        display_update_ml(s_temp, s_hum, s_mq135, pms_pm25_atm, pms_pm10_atm,
-                          pms_n03, s_status,
-                          (int)lroundf(s_confidence * 100.0f),
-                          aq_model_fill(), WINDOW_SIZE);
+        // Pull the clock and weather into the layout. Non-blocking: if the
+        // network has not synced yet these stay invalid and render as "--".
+        DisplayEnv env;
+        NetTime nt = net_get_time();
+        if (nt.valid)
+        {
+            env.time_valid = true;
+            env.weekday = net_weekday_short(nt.weekday);
+            env.day = nt.day;
+            env.month = nt.month;
+            env.hour = nt.hour;
+            env.minute = nt.minute;
+        }
+        NetWeather wx = net_get_weather();
+        if (wx.valid)
+        {
+            env.weather_valid = true;
+            env.weather_temp = wx.temp_c;
+            env.condition = wx.condition.c_str();
+        }
+
+        display_update_env_ml(s_temp, s_hum, s_status,
+                              (int)lroundf(s_confidence * 100.0f),
+                              (s_ml_ok && aq_model_ready()),
+                              pms_n03, s_mq135, env);
     }
 
     // 5. Periodic PMS5003 + ML diagnostic (every 10 s).
