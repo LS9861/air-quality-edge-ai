@@ -57,17 +57,25 @@ form below sets it implicitly.
 ## Step 2 — verify the new files before training on them
 
 ```bash
-$PY -m ml.src.training.preview_data --data-root data/raw --split-by-file --stride 25
+$PY -m ml.src.training.check_recordings --data-root data/raw
 ```
 
-**Do not skip this.** It has caught mislabelled recordings twice. Check the
-per-file `n03` values sort into their class ranges:
+**Do not skip this.** It has caught mislabelled recordings twice, and a
+truncated one once. It prints per-file rows, minutes, `n03` percentiles and
+whether the shape is `flat` / `decay` / `mixed`, and flags any file whose
+median is implausible for its label.
+
+Check the `n03` values land in their class ranges:
 
 | class | `n03` p05 - p95 |
 |---|---|
 | good | 147 - 280 |
 | moderate | 632 - 3372 |
 | poor | 7249 - 16545 |
+
+Aborted recordings are now rejected automatically (under 300 rows), but check
+the warning it prints - a stub that slipped through used to land in the
+validation split and decide early stopping on meaningless rows.
 
 Also confirm the split is not weird:
 
@@ -80,6 +88,14 @@ Expect `3 train / 1 val / 1 test` per class.
 ---
 
 ## Step 3 — train
+
+One command does the sweep and the plots:
+
+```bash
+bash ml/scripts/retrain.sh
+```
+
+Or by hand:
 
 ```bash
 $PY -m ml.src.training.cnn_train --data-root data/raw --split-by-file \
@@ -96,8 +112,31 @@ for s in 1 2 3 4; do
 done
 ```
 
-The question this answers: does the spread collapse? Before, it was
-**56.8% +/- 20.5%**. If 5 files/class works, that should tighten a lot.
+The question this answers: does the spread collapse? Framing was
+**56.8% +/- 20.5%** at 3 files and **79.2% +/- 14.3%** at 5. If more clean
+`good` data works, the `good` recall bars in `ml/plots/seeds.png` should stop
+reaching 0.00.
+
+---
+
+## Step 3b — look at the plots
+
+```bash
+$PY -m ml.src.training.make_plots --all
+```
+
+Open `ml/plots/README.md` for what each one means. Short version:
+
+| plot | question it answers |
+|---|---|
+| `seeds.png` | is accuracy stable, and which class collapses? |
+| `confusion_seedN.png` | what are the errors, and are they one-directional? |
+| `loss_seedN.png` | overfitting? did training peak immediately? |
+| `separability.png` | **can** these classes be separated at all? |
+| `recordings.png` | was each recording one scene, or did it change? |
+
+`separability.png` is the one to check before blaming the model — if the class
+ranges overlap there, no architecture will fix it.
 
 ---
 

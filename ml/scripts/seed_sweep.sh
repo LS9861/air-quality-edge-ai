@@ -16,6 +16,12 @@ for s in $SEEDS; do
         --data-root data/raw --split-by-file \
         --lr 3e-4 --patience 30 --epochs 120 --seed "$s" 2>&1 \
         | grep -E "Accuracy:|Per-class recall:" | tee -a "$OUT"
+    # Keep every seed's metrics + checkpoint so make_plots --all can draw
+    # each confusion matrix. Without this only the last seed survives.
+    cp ml/artifacts/air_quality_cnn_metrics.json \
+       "ml/artifacts/seed${s}_metrics.json" 2>/dev/null
+    cp ml/artifacts/air_quality_cnn.pt \
+       "ml/artifacts/seed${s}.pt" 2>/dev/null
 done
 
 echo

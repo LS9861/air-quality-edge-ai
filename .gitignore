@@ -42,6 +42,10 @@ PROGRESS.md
 
 # ---- ML artifacts (models may be large / regenerable) ----
 ml/artifacts/
+# Inspection plots are regenerated from metrics.json by
+#   python -m ml.src.training.make_plots --all
+# so they are not tracked; ml/plots/README.md is.
+ml/plots/*.png
 ml/**/*.joblib
 ml/**/*.pkl
 ml/**/*.h5

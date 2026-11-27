@@ -118,14 +118,24 @@ def discover(data_root: str) -> DatasetSummary:
     return summary
 
 
-def load_all(data_root: str, label_map: Optional[dict] = None) -> Tuple[pd.DataFrame, List[str]]:
+def load_all(data_root: str, label_map: Optional[dict] = None,
+             min_rows: int = 300) -> Tuple[pd.DataFrame, List[str]]:
     """Load every CSV and return (concatenated DataFrame with 'label' column, labels).
 
     A `label` column is added per file from its parent folder name (optionally
     renamed via label_map). Used by preprocess for all numeric-feature logic.
+
+    `min_rows` rejects recordings that are too short to be real sessions. An
+    aborted capture (started then stopped after a minute) otherwise lands in
+    whichever split the shuffle picks - and if that is the validation set it
+    decides early stopping on a handful of meaningless rows. That actually
+    happened: a 30-row good_6 poisoned a whole sweep and pulled accuracy from
+    79% down to 31%. 300 rows is 10 minutes at 2 s sampling, well under the
+    ~70 min every real recording in this project runs.
     """
     label_map = label_map or {}
     frames = []
+    skipped: List[Tuple[str, int]] = []
 
     for entry in sorted(os.listdir(data_root)):
         label_dir = os.path.join(data_root, entry)
@@ -143,11 +153,21 @@ def load_all(data_root: str, label_map: Optional[dict] = None) -> Tuple[pd.DataF
                 print(f"[warn] could not read {fpath}: {exc}")
                 continue
             if df.empty:
+                skipped.append((fname, 0))
+                continue
+            if len(df) < min_rows:
+                skipped.append((fname, len(df)))
                 continue
             df = df.copy()
             df["label"] = label
             df["__source__"] = fname
             frames.append(df)
+
+    if skipped:
+        print(f"[warn] ignoring {len(skipped)} truncated recording(s) "
+              f"(< {min_rows} rows) - aborted captures, not usable sessions:")
+        for fname, n in skipped:
+            print(f"        {fname}: {n} rows")
 
     if not frames:
         raise ValueError(f"No CSV data found under {data_root}")
