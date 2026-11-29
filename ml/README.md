@@ -1,5 +1,21 @@
 # ML Pipeline (generic, data-agnostic)
 
+> **Read this first — there are two paths in this folder.**
+>
+> - **The deployed model is the two-stage 1D-CNN** in
+>   `ml/src/training/` (good / not-good, then an n03 threshold for
+>   moderate / poor). That is what runs on the ESP32-C3.
+>   **The end-to-end procedure for it is `docs/PROJECT_MANUAL.pdf` §7.**
+> - **The `run_pipeline.py` path documented below is the sklearn
+>   baseline** (RandomForest / logistic regression / SVM). It is kept as a
+>   comparison point and for generic datasets. It is **not** what is
+>   deployed, and running it does **not** produce the air-quality model.
+>
+> Both paths share `preprocess.py` (cleaning + 50-row windowing + the 15
+> channel order) and `dataset.py`. **Preprocess is a library, not a
+> command** — it runs inside training on either path. See
+> `docs/PROJECT_MANUAL.pdf` §7.0 for the stage-to-file map.
+
 A reusable training pipeline that works on **any** dataset laid out as:
 
 ```
@@ -20,7 +36,7 @@ trains a classifier, and saves the model. Nothing is hardcoded to air quality.
 pip install -r ml/requirements.txt
 ```
 
-## Quick start (with synthetic data)
+## Quick start — sklearn baseline (with synthetic data)
 
 ```powershell
 # 1. Generate dummy data (folder-per-label CSVs) to verify the pipeline
@@ -30,7 +46,7 @@ python -m ml.src.make_dummy_data --out data/dummy --labels good moderate poor
 python ml/run_pipeline.py --data-root data/dummy
 ```
 
-## Run on your real data
+## Run on your real data (sklearn baseline)
 
 Your recordings live in `data/raw/<label>/` (`good`, `moderate`, `poor`):
 
@@ -77,7 +93,7 @@ recordings per class**. Until then, treat any accuracy number as a mechanics
 check, not a result.
 
 
-## The deployable path: 1D-CNN (`ml/src/training/`)
+## The deployable path (THIS is the deployed model): 1D-CNN (`ml/src/training/`)
 
 The RandomForest above **cannot run on the ESP32**. TFLite Micro has no
 decision-tree operator, and scikit-learn has no TFLite export path, so the
