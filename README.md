@@ -86,21 +86,29 @@ mq135_raw,temp_c,hum_pct
 A 0.96" SSD1306 (128x64, I2C at `0x3C`) shows live readings. The module is a
 **dual-color** panel: the top 16 px band is yellow, the rest is blue.
 
-The connected weather-station layout (`display_update_env()`, used by the dev
-firmware):
+The inference firmware uses `display_update_env_ml()`:
 
 ```
 [yellow]  Temp:23.1C Hum:57%
-[blue]    Room Air: GOOD
-[blue]    Mon 14 Apr 10:42
-[blue]    City: Stuttgart
-[blue]    Out: 5C, Cloudy
+[blue]    AQ: GOOD 100%
+[blue]    Sun 29 Nov 22:14
+[blue]    Dust(n0.3):412
+[blue]    Gas(MQ):650 Out:2C
 ```
 
-Status is abbreviated to keep the line uniform: `GOOD` / `MOD` / `POOR`.
-An interim rule-based status drives the display and the status LEDs until the
-ML classifier (Phase 6) is deployed. If no OLED is attached, the firmware logs
-`# OLED init failed` and continues logging normally.
+The second line is the classifier verdict; the confidence appears only after a
+full 50-sample window. The date line shows `-- -- --- --:--` until SNTP has
+synced. If WiFi/weather is unavailable, the last line keeps the gas reading and
+omits `Out:`. Status is abbreviated to keep the line uniform: `GOOD` / `MOD` /
+`POOR`.
+
+The older `display_update_env()` layout (`Room Air: ...`, `City: ...`) is still
+in `display.cpp` for reference but is no longer called by `main.cpp`.
+
+If only the top one or two lines are visible, the panel is probably a 128x32
+module while `config.h` says `OLED_HEIGHT 64`. Set it to 32 and expect fewer
+rows; see the comment in `config.h`. If the screen stays blank, the firmware
+logs `# OLED init failed` and continues logging normally.
 
 ## Network & weather (dev firmware)
 
