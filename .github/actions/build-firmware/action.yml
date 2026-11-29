@@ -158,7 +158,7 @@ runs:
            "$DIST/"
 
         python -m esptool --chip esp32c3 merge_bin \
-          -o "$DIST/air-quality-edge-ai-${SAFE_VERSION}-esp32c3.bin" \
+          -o "$DIST/aq-edge-${SAFE_VERSION}.bin" \
           0x0    "$BUILD/bootloader.bin" \
           0x8000 "$BUILD/partitions.bin" \
           0x10000 "$BUILD/firmware.bin"

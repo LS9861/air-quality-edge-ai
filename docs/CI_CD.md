@@ -196,7 +196,7 @@ git push origin v1.2.3
 
 `release.yml` validates the tag shape, builds, and publishes:
 
-- `air-quality-edge-ai-v1.2.3-esp32c3.bin` - merged image, flash at `0x0`
+- `aq-edge-v1.2.3.bin` - merged image, flash at `0x0`
 - `firmware.bin`, `bootloader.bin`, `partitions.bin` - separate images
 - `SHA256SUMS.txt`
 
@@ -232,7 +232,7 @@ python ci/hw_test.py --port COM3 --flash --expect-ml --require-sensors
 ### Merged image (recommended)
 
 ```powershell
-esptool.py --chip esp32c3 write_flash 0x0 air-quality-edge-ai-v1.2.3-esp32c3.bin
+esptool.py --chip esp32c3 write_flash 0x0 aq-edge-v1.2.3.bin
 ```
 
 The merged image contains the bootloader, partition table and application. It is
@@ -256,7 +256,7 @@ pio run -d firmware -t upload --upload-port COM3
 ### Verify the download
 
 ```powershell
-Get-FileHash .\air-quality-edge-ai-v1.2.3-esp32c3.bin -Algorithm SHA256
+Get-FileHash .\aq-edge-v1.2.3.bin -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
