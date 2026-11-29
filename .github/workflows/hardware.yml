@@ -132,7 +132,7 @@ jobs:
       # the evidence needed to debug a board that did not boot.
       - name: Upload serial log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: hw-serial-${{ github.run_id }}
           path: artifacts/hw-serial.log
