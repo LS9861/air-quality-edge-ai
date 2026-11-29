@@ -1,0 +1,37 @@
+# =============================================================================
+# Dependabot - keeps the automation itself up to date
+# =============================================================================
+# A CI pipeline is code too. Action versions and Python packages go stale, and
+# stale pins are how "it worked last year" turns into a security finding.
+# Dependabot opens a small PR when a newer version exists; CI then tests it,
+# so an update cannot land silently.
+# =============================================================================
+
+version: 2
+
+updates:
+  # GitHub Actions: bumps actions/checkout, setup-python, cache, artifact, etc.
+  # Without this, the workflow files would keep using whatever was current the
+  # day they were written.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+
+  # Python test dependencies from requirements-dev.txt. Grouping minor/patch
+  # updates into one PR keeps the review load low; a major bump gets its own PR
+  # because it may change behaviour.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      python-minor:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

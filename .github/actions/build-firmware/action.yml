@@ -1,0 +1,183 @@
+# =============================================================================
+# COMPOSITE ACTION: build-firmware
+# =============================================================================
+# WHAT THIS IS
+#   A reusable recipe, not a workflow. Workflows (ci.yml, release.yml) "call" it
+#   with `uses: ./.github/actions/build-firmware` so the exact same build steps
+#   run for a pull request and for a tagged release. If the recipe lived twice,
+#   the release could silently use different flags than the build you tested.
+#
+# WHAT IT DOES, IN ORDER
+#   1. installs Python + PlatformIO (cached, because the ESP32 toolchain is big)
+#   2. regenerates the two C headers for the TFLite model
+#   3. creates a throwaway secrets.h (real WiFi credentials never reach CI)
+#   4. compiles the ESP32-C3 firmware
+#   5. fails if the image no longer fits in its flash partition
+#   6. builds one merged image + SHA256 checksums for easy flashing/release
+#   7. optionally uploads those files as a workflow artifact
+#
+# WHY THE HEADER STEP EXISTS
+#   `firmware/include/aq_model_data.h` and `aq_norm_params.h` are generated from
+#   the model and deliberately git-ignored. The versioned inputs are
+#   firmware/models/stage1_cnn_int8.tflite and stage1_model_params.json.
+#   Regenerating them in CI proves that the committed model still produces a
+#   compilable firmware. Committing the generated C instead would let the model
+#   and the firmware drift apart without anyone noticing.
+# =============================================================================
+
+name: Build ESP32-C3 firmware
+description: >
+  Regenerate model headers, compile the PlatformIO firmware, enforce the flash
+  budget, and produce a merged factory image plus checksums.
+
+# Inputs are the action's parameters. Callers set them under `with:`.
+inputs:
+  version:
+    description: "Label used in the merged image filename (a tag like v1.2.3, or ci-<sha>)."
+    required: false
+    default: "dev"
+  upload_artifact:
+    description: "Set to 'true' to upload the flashable files as a workflow artifact."
+    required: false
+    default: "false"
+  artifact_name:
+    description: "Name of the workflow artifact when upload_artifact is 'true'."
+    required: false
+    default: "firmware-esp32c3"
+
+runs:
+  # "composite" means: run these steps inside the caller's job, on the caller's
+  # runner. No separate job is created.
+  using: composite
+
+  steps:
+    # PlatformIO needs a Python interpreter. 3.12 is the current LTS-ish version
+    # that PlatformIO 6.x supports; 3.13 support arrived later and is not worth
+    # the risk for a build that only has to run twice a week.
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    # The ESP32 toolchain + framework is ~1 GB. Restoring it turns a 3-5 minute
+    # cold build into roughly 1 minute. The key is derived from platformio.ini,
+    # so changing the platform/board/dependencies creates a fresh cache instead
+    # of silently reusing incompatible packages.
+    - name: Cache PlatformIO packages and toolchains
+      uses: actions/cache@v4
+      with:
+        path: ~/.platformio
+        key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+        restore-keys: |
+          pio-${{ runner.os }}-
+
+    # PlatformIO compiles and uploads. esptool merges the three flash images into
+    # one. Pin esptool <5 because the v5 command-line changed; the merge command
+    # below is the stable v4 syntax.
+    - name: Install PlatformIO and esptool
+      shell: bash
+      run: pip install --disable-pip-version-check platformio "esptool>=4.7,<5"
+
+    # Header generation is pure standard-library Python: no TensorFlow install
+    # needed, so this stays fast. `set -euo pipefail` makes the step fail on the
+    # first error instead of continuing with a half-generated header.
+    - name: Generate model headers from the versioned model
+      shell: bash
+      run: |
+        set -euo pipefail
+        python -m ml.src.training.generate_model_header \
+          --tflite firmware/models/stage1_cnn_int8.tflite \
+          --out firmware/include/aq_model_data.h
+        python -m ml.src.training.generate_norm_params \
+          --params firmware/models/stage1_model_params.json \
+          --out firmware/include/aq_norm_params.h
+
+    # `secrets.h` is git-ignored, but net.cpp includes it, so the compiler needs
+    # *a* file. The example's placeholder strings are fine for a compile: no
+    # real network credentials are needed (or wanted) in CI.
+    - name: Create placeholder secrets.h
+      shell: bash
+      run: cp firmware/include/secrets.example.h firmware/include/secrets.h
+
+    # The actual compile. `pio run` with no `-t` means "build only"; uploading is
+    # the hardware workflow's job because it needs a physical board.
+    # `cd` inside the command keeps this portable across composite-action
+    # runners that do not honour a step-level working-directory.
+    - name: Compile firmware
+      shell: bash
+      run: cd firmware && pio run
+
+    # A compile can succeed and still produce an image too large for the app
+    # partition. That failure only shows up when flashing, so fail here instead.
+    # `tee` keeps the report for the job summary while still printing it.
+    - name: Enforce the flash budget
+      shell: bash
+      run: python ci/check_firmware_size.py | tee firmware-size.txt
+
+    # GitHub renders this Markdown on the workflow run page. Useful when a PR
+    # increases the model size and you want to see the headroom at a glance.
+    - name: Add size report to the job summary
+      shell: bash
+      run: |
+        {
+          echo "### ESP32-C3 firmware size"
+          echo ""
+          echo '```'
+          cat firmware-size.txt
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    # Why a merged image: flashing three files at three offsets is easy to get
+    # wrong. One image written at 0x0 is the "factory" layout and matches what
+    # the board expects from a blank state. The three separate files are kept
+    # too, for people who prefer `pio run -t upload` or OTA tooling.
+    #
+    # Offsets are fixed for ESP32-C3 and validated by check_firmware_size.py:
+    #   0x0      bootloader
+    #   0x8000   partition table
+    #   0x10000  application (from firmware/partitions.csv)
+    - name: Build merged factory image and checksums
+      shell: bash
+      env:
+        # Pass the input through an environment variable instead of pasting it
+        # into the shell, so a tag containing quotes cannot inject commands.
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        BUILD=firmware/.pio/build/esp32-c3-devkitm-1
+        DIST=dist
+
+        # A git tag may contain characters that are legal in git but awkward in
+        # filenames. Replace anything outside [A-Za-z0-9._-] with "_".
+        SAFE_VERSION="${INPUT_VERSION//[^A-Za-z0-9._-]/_}"
+        mkdir -p "$DIST"
+
+        cp "$BUILD/firmware.bin" \
+           "$BUILD/bootloader.bin" \
+           "$BUILD/partitions.bin" \
+           "$DIST/"
+
+        python -m esptool --chip esp32c3 merge_bin \
+          -o "$DIST/air-quality-edge-ai-${SAFE_VERSION}-esp32c3.bin" \
+          0x0    "$BUILD/bootloader.bin" \
+          0x8000 "$BUILD/partitions.bin" \
+          0x10000 "$BUILD/firmware.bin"
+
+        # SHA256SUMS.txt lets a user verify a download before flashing it.
+        # Subshell keeps `cd` from affecting the rest of the step.
+        ( cd "$DIST" && sha256sum *.bin > SHA256SUMS.txt )
+
+        ls -lh "$DIST"
+
+    # Artifacts are how CI hands the binaries to a human or to the release job.
+    # They are not releases: they expire (14 days) and are attached to a run.
+    - name: Upload flashable files
+      if: inputs.upload_artifact == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact_name }}
+        path: dist/*
+        # A missing .bin means the build is broken; do not let the job pass with
+        # an empty artifact.
+        if-no-files-found: error
+        retention-days: 14

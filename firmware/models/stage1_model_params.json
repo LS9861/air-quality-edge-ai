@@ -1,0 +1,104 @@
+{
+  "stage": 1,
+  "class_names": [
+    "not_good",
+    "good"
+  ],
+  "feature_cols": [
+    "pm1_cf1",
+    "pm25_cf1",
+    "pm10_cf1",
+    "pm1_atm",
+    "pm25_atm",
+    "pm10_atm",
+    "n03",
+    "n05",
+    "n10",
+    "n25",
+    "n50",
+    "n100",
+    "mq135_raw",
+    "temp_c",
+    "hum_pct"
+  ],
+  "window_size": 50,
+  "n_channels": 15,
+  "layout": "channels_first",
+  "mean": [
+    53.74555206298828,
+    77.83747863769531,
+    81.81167602539062,
+    37.28191375732422,
+    54.65582275390625,
+    58.53910827636719,
+    3214.074462890625,
+    2744.088623046875,
+    475.6581115722656,
+    27.145008087158203,
+    6.091929912567139,
+    0.09192982316017151,
+    611.9004516601562,
+    22.2337703704834,
+    48.48637008666992
+  ],
+  "std": [
+    87.40185546875,
+    127.60348510742188,
+    134.4342803955078,
+    56.9791374206543,
+    83.86483001708984,
+    88.26358795166016,
+    4761.78955078125,
+    4129.005859375,
+    790.4252319335938,
+    50.29117202758789,
+    12.136449813842773,
+    0.33939558267593384,
+    172.34765625,
+    0.5977110266685486,
+    1.428903341293335
+  ],
+  "input_shape": [
+    1,
+    15,
+    50
+  ],
+  "input_scale": 0.13331739604473114,
+  "input_zero_point": -86,
+  "output_scale": 0.06844443827867508,
+  "output_zero_point": -20,
+  "poor_n03_threshold": 4537.0,
+  "metrics": {
+    "checkpoint": "/mnt/f/All_AboutProject/air-quality-edge-ai/ml/artifacts/stage1_cv_good_7+moderate_10+poor_1_wd3.pt",
+    "float_path": "/mnt/f/All_AboutProject/air-quality-edge-ai/ml/artifacts/tflite/stage1_cnn_float32.tflite",
+    "int8_path": "/mnt/f/All_AboutProject/air-quality-edge-ai/ml/artifacts/tflite/stage1_cnn_int8.tflite",
+    "float_kb": 11.9,
+    "int8_kb": 5.0,
+    "n_parameters": 1346,
+    "onnx_max_diff": 2.384185791015625e-07,
+    "float_max_diff": 2.384185791015625e-07,
+    "int8_max_diff": 2.2107298374176025,
+    "torch_accuracy": 1.0,
+    "int8_accuracy": 1.0,
+    "n_test": 94,
+    "val_files": [
+      "good_7_20261128_172953.csv",
+      "moderate_10_20261129_125806.csv",
+      "poor_1_20261124_182942.csv"
+    ],
+    "test_files": [
+      "good_6_20261128_162128.csv",
+      "moderate_7_20261129_101522.csv",
+      "poor_4_20261127_103915.csv"
+    ],
+    "input_shape": [
+      1,
+      15,
+      50
+    ],
+    "input_scale": 0.13331739604473114,
+    "input_zero_point": -86,
+    "output_scale": 0.06844443827867508,
+    "output_zero_point": -20
+  }
+}

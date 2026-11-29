@@ -50,8 +50,15 @@ ml/**/*.joblib
 ml/**/*.pkl
 ml/**/*.h5
 ml/**/*.tflite
+# Model inputs ARE versioned: CI needs them to regenerate the C headers and
+# build the firmware from a clean checkout. They are tiny (~7 KB total). The
+# generated headers above stay ignored, so the model remains the single source
+# of truth and the header can never drift from it unnoticed.
 firmware/models/*
 !firmware/models/.gitkeep
+!firmware/models/README.md
+!firmware/models/stage1_cnn_int8.tflite
+!firmware/models/stage1_model_params.json
 # Generated C headers - regenerate from the .tflite, never commit.
 # (make target: see PROGRESS.md / ml/README.md)
 firmware/include/aq_model_data.h
@@ -59,6 +66,11 @@ firmware/include/aq_norm_params.h
 
 # ---- Firmware secrets (WiFi creds, API keys) ----
 firmware/include/secrets.h
+
+# ---- Local/CI output ----
+# Serial captures from ci/hw_test.py and other generated reports. They are
+# evidence for a run, not source; CI uploads them as artifacts instead.
+artifacts/
 
 # ---- Editor / OS ----
 .vscode/

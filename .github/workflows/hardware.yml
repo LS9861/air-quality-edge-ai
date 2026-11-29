@@ -1,0 +1,140 @@
+# =============================================================================
+# HARDWARE-IN-THE-LOOP - flash a real ESP32-C3 and assert its serial output
+# =============================================================================
+# This is the only workflow that touches physical hardware. GitHub-hosted
+# runners have no USB port, so it runs on a SELF-HOSTED runner installed on the
+# computer the board is plugged into. See docs/CI_CD.md for the one-time setup.
+#
+# WHY MANUAL ONLY (workflow_dispatch):
+#   A self-hosted runner executes whatever code the checked-out branch contains.
+#   If this workflow also ran on `pull_request`, anyone who can open a fork PR
+#   could run arbitrary code on your PC. Manual dispatch means a repository
+#   maintainer chooses the ref and clicks Run.
+# =============================================================================
+
+name: Hardware smoke test (ESP32-C3)
+
+on:
+  # The "Run workflow" button. No push/PR trigger, on purpose (see above).
+  workflow_dispatch:
+    inputs:
+      port:
+        description: "Serial port (e.g. COM3). Leave empty to auto-detect."
+        required: false
+        default: ""
+      flash:
+        description: "Flash the freshly built firmware before testing"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      expect_ml:
+        description: "Wait for an ML verdict (needs ~100 s window + inference)"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      require_sensors:
+        description: "Fail if PMS5003/DHT22 produce no data (board with sensors)"
+        type: choice
+        options: ["true", "false"]
+        default: "false"
+
+# The workflow only needs to read the repo. It cannot publish anything.
+permissions:
+  contents: read
+
+# Never cancel a hardware run halfway: the board may be mid-flash.
+concurrency:
+  group: hardware-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke-test:
+    name: Flash and assert serial output
+    # These labels must match the runner you registered (docs/CI_CD.md).
+    # `self-hosted`, `Windows` and `X64` are added automatically by GitHub;
+    # `esp32c3` is the custom label that says "this machine has the board".
+    runs-on: [self-hosted, Windows, esp32c3]
+
+    timeout-minutes: 30
+
+    # Optional GitHub Environment. Create it under Settings > Environments and
+    # add "Required reviewers" if you want a second person to approve hardware
+    # runs. Without that protection it behaves like a normal job.
+    environment: hardware
+
+    steps:
+      # Gets the exact commit you selected in the Run workflow dialog.
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # PlatformIO and pyserial are installed into this Python, per run. The
+      # PlatformIO package cache in ~/.platformio survives between runs.
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO and pyserial
+        shell: pwsh
+        run: pip install platformio pyserial
+
+      # Same generation as the CI recipe. Kept inline instead of using the
+      # composite action because this job runs Windows/PowerShell while the
+      # action's packaging steps assume bash + sha256sum.
+      - name: Generate model headers
+        shell: pwsh
+        run: |
+          python -m ml.src.training.generate_model_header `
+            --tflite firmware/models/stage1_cnn_int8.tflite `
+            --out firmware/include/aq_model_data.h
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python -m ml.src.training.generate_norm_params `
+            --params firmware/models/stage1_model_params.json `
+            --out firmware/include/aq_norm_params.h
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Placeholder credentials are enough to compile; the smoke test does not
+      # need WiFi. This file stays on the runner and is never committed.
+      - name: Create placeholder secrets.h
+        shell: pwsh
+        run: Copy-Item firmware/include/secrets.example.h firmware/include/secrets.h -Force
+
+      # Build once here. The test script's --flash step will upload this exact
+      # image, so what gets tested is what the job just compiled.
+      - name: Build firmware
+        shell: pwsh
+        run: pio run -d firmware
+
+      # The actual hardware test. The script auto-detects the ESP32 USB port,
+      # flashes, resets, and parses the serial log. It exits non-zero on a
+      # missing banner, wrong CSV header, malformed rows, or missing ML line.
+      - name: Flash and assert boot + CSV stream
+        shell: pwsh
+        env:
+          # Inputs are passed as environment variables, never interpolated
+          # directly into the script, to avoid command injection.
+          INPUT_PORT: ${{ inputs.port }}
+          INPUT_FLASH: ${{ inputs.flash }}
+          INPUT_EXPECT_ML: ${{ inputs.expect_ml }}
+          INPUT_REQUIRE_SENSORS: ${{ inputs.require_sensors }}
+        run: |
+          $arguments = @("ci/hw_test.py", "--log", "artifacts/hw-serial.log")
+
+          if ($env:INPUT_PORT) { $arguments += @("--port", $env:INPUT_PORT) }
+          if ($env:INPUT_FLASH -eq "true") { $arguments += "--flash" }
+          if ($env:INPUT_EXPECT_ML -eq "true") { $arguments += "--expect-ml" }
+          if ($env:INPUT_REQUIRE_SENSORS -eq "true") { $arguments += "--require-sensors" }
+
+          python @arguments
+
+      # Always upload the serial log, even when the assertions fail: the log is
+      # the evidence needed to debug a board that did not boot.
+      - name: Upload serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hw-serial-${{ github.run_id }}
+          path: artifacts/hw-serial.log
+          if-no-files-found: warn
+          retention-days: 14

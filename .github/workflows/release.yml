@@ -1,0 +1,132 @@
+# =============================================================================
+# CD (delivery) - publishes flashable firmware when you push a version tag
+# =============================================================================
+# The flow is deliberately:
+#
+#   git tag v1.2.3  ->  push tag  ->  build  ->  GitHub Release with binaries
+#
+# Why a tag and not every main commit: a release is a promise that this exact
+# binary was built from this exact commit. Tags are immutable and human-chosen,
+# so they are the right anchor for that promise. Main-branch CI still produces
+# a downloadable artifact for every commit; it just does not call it a release.
+#
+# This workflow does NOT flash your board. Flashing physical hardware is a
+# separate, manually triggered action (hardware.yml) because it needs a runner
+# with the board attached and should be a conscious choice.
+# =============================================================================
+
+name: Release firmware
+
+on:
+  push:
+    # 'v*' is a glob, not a regex: it matches v1.2.3 and v1.2.3-rc1 alike. The
+    # stricter shape is validated below, before anything is published.
+    tags: ["v*"]
+
+# Default for the whole workflow: read-only. The publish job below raises its
+# own permission to write, so the build job never has release rights.
+permissions:
+  contents: read
+
+# Two tags pushed at once should both finish; never cancel a release build.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # JOB 1: build the binaries exactly like CI does
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build release firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # Same composite action as CI, so a release cannot be built with
+      # different flags than the pull request that was tested.
+      - name: Build, size-check and package
+        uses: ./.github/actions/build-firmware
+        with:
+          version: ${{ github.ref_name }}
+          upload_artifact: "true"
+          artifact_name: firmware-release
+
+  # ---------------------------------------------------------------------------
+  # JOB 2: publish the GitHub Release
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Needed to create a release and upload assets. Scoped to this job only.
+    permissions:
+      contents: write
+
+    steps:
+      # Reject tags that only look like versions, e.g. "v1" or "v1.2.3.4".
+      # Doing this before creating the release means a typo fails loudly
+      # instead of publishing something that sorts strangely forever.
+      - name: Validate the tag name
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a version like v1.2.3 or v1.2.3-rc1."
+            exit 1
+          fi
+          echo "Tag '$TAG' looks valid."
+
+      # Pulls down the artifact produced by the build job. `path: dist` puts
+      # firmware.bin, the merged image and SHA256SUMS.txt in ./dist.
+      - name: Download the packaged firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-release
+          path: dist
+
+      # gh is preinstalled on GitHub-hosted runners, so no third-party release
+      # action is needed. --generate-notes lets GitHub build the changelog from
+      # merged PRs/commits since the previous tag.
+      #
+      # The "already exists" branch makes re-running a failed publish safe:
+      # assets are replaced instead of the job failing because the tag was used.
+      - name: Create or update the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          REPO="$GITHUB_REPOSITORY"
+
+          # Release candidates (v1.2.3-rc1) are marked as prereleases so they
+          # do not become the "Latest" download for normal users.
+          FLAGS=()
+          case "$TAG" in
+            *-*) FLAGS+=(--prerelease) ;;
+          esac
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing its assets."
+            gh release upload "$TAG" dist/*.bin dist/SHA256SUMS.txt \
+              --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/*.bin dist/SHA256SUMS.txt \
+              --repo "$REPO" \
+              --title "Air Quality Edge AI $TAG" \
+              --generate-notes \
+              "${FLAGS[@]}"
+          fi
+
+      # A short pointer in the run log; the Release itself has the full notes.
+      - name: Show what was published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"

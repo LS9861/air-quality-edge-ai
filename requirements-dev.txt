@@ -1,0 +1,23 @@
+# =============================================================================
+# Test-only dependencies for CI and local checks
+# =============================================================================
+# This file is intentionally much smaller than ml/requirements.txt.
+#
+# CI needs to prove that the split/preprocessing/export-format code is correct.
+# It does NOT train a model, so it does not need torch (hundreds of MB) or
+# TensorFlow (hundreds more). Installing those would make every push slow and
+# add two large attack surfaces to a job that never uses them.
+#
+# The data-dependent tests (folds, rotation) are skipped in CI because the
+# recordings in data/raw/ are git-ignored. Run them on your machine with
+# `python -m pytest ml/tests -q` where the data exists.
+# =============================================================================
+
+numpy>=1.24
+pandas>=2.0
+pytest>=8
+
+# Used only by ci/hw_test.py, which runs on the self-hosted hardware runner (or
+# locally). It is small, so keeping it here means one install command works for
+# every check in the repo.
+pyserial>=3.5

@@ -1,4 +1,7 @@
-﻿# Air Quality Edge AI
+# Air Quality Edge AI
+
+[![CI](https://github.com/LS9861/air-quality-edge-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LS9861/air-quality-edge-ai/actions/workflows/ci.yml)
+[![Release](https://github.com/LS9861/air-quality-edge-ai/actions/workflows/release.yml/badge.svg)](https://github.com/LS9861/air-quality-edge-ai/actions/workflows/release.yml)
 
 An ESP32-C3-based environmental monitoring system that streams raw sensor data
 and (eventually) runs an on-device ML classifier to detect air quality states:
@@ -38,7 +41,7 @@ firmware/            PlatformIO project (C++)
   src/i2c_scan.cpp   Boot-time I2C bus scanner (diagnostic)
   include/secrets.example.h  Template for WiFi creds + OWM key (copy to secrets.h)
   partitions.csv     Custom partition table (~3 MB app slot for ML headroom)
-  models/            Exported model headers (.gitkeep placeholder)
+  models/            Versioned model inputs; the C headers are regenerated from them
 
 > Only one `setup()`/`loop()` may be active at a time. To switch firmware,
 > rename the unwanted main to `*.cpp.disabled` (PlatformIO ignores it) and the
@@ -57,7 +60,10 @@ ml/                  Training / preprocessing / export pipeline
   notebooks/         Exploration
 
 docs/                Design notes
-.github/workflows/   CI (placeholder)
+ci/                  CI helpers (repo guards, flash-size gate, hardware smoke test)
+.github/workflows/   CI, release and hardware-in-the-loop workflows
+.github/actions/     Shared firmware build recipe used by CI and release
+firmware/models/     Versioned model inputs; generated headers are rebuilt from them
 ```
 
 ## Data schema (16 raw columns)
@@ -126,6 +132,15 @@ The data-collection firmware (`raw_data_collection.cpp`) does **not** include
 ### Firmware
 
 ```powershell
+# The C headers for the model are generated, not committed. Build them from the
+# versioned model inputs first (CI does this automatically):
+python -m ml.src.training.generate_model_header `
+    --tflite firmware/models/stage1_cnn_int8.tflite `
+    --out firmware/include/aq_model_data.h
+python -m ml.src.training.generate_norm_params `
+    --params firmware/models/stage1_model_params.json `
+    --out firmware/include/aq_norm_params.h
+
 # Build & flash (PlatformIO)
 cd firmware
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -t upload
@@ -177,6 +192,35 @@ python logger/session_logger.py COM3 good1
 - [ ] Preprocessing + feature engineering (`ml/`)
 - [ ] Train 3-class classifier
 - [ ] Export model to ESP32 (TFLite / C array) and drive status LEDs
+
+## CI/CD
+
+| Workflow | Trigger | What it proves |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | push to `main`, pull request | Python tests and repo guards pass; the ESP32-C3 firmware compiles, fits its 3 MB slot, and is uploaded as an artifact |
+| [`release.yml`](.github/workflows/release.yml) | push a `v*` tag | The tagged commit produces a GitHub Release with a merged factory image, separate flash images, and `SHA256SUMS.txt` |
+| [`hardware.yml`](.github/workflows/hardware.yml) | manual, self-hosted runner | The firmware boots on a real ESP32-C3, prints the exact CSV schema, and (optionally) produces an ML verdict |
+
+The build recipe is shared by CI and release
+([`.github/actions/build-firmware/action.yml`](.github/actions/build-firmware/action.yml)),
+so a release is built with the same flags that were tested on the pull request.
+
+```powershell
+# Release: tag -> build -> GitHub Release
+git tag v1.2.3
+git push origin v1.2.3
+
+# Hardware smoke test on the board attached to this PC
+python ci/hw_test.py --port COM3 --flash --expect-ml --require-sensors
+```
+
+Full setup, including the Windows self-hosted runner and COM-port permissions:
+[docs/CI_CD.md](docs/CI_CD.md). The generated model headers are not committed;
+CI rebuilds them from `firmware/models/` before every compile.
+
+> CI and release builds use the placeholder credentials from
+> `secrets.example.h`, so their WiFi/weather features stay offline. Build
+> locally with your own `secrets.h` for a networked firmware; never commit it.
 
 ## License
 

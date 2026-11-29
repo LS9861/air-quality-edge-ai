@@ -83,12 +83,22 @@ step "4/6  regenerate C headers (git-ignored - never hand-edit)"
     --params "$SIDECAR" \
     --out firmware/include/aq_norm_params.h
 
+step "4b/6 stage the versioned model inputs (CI builds from these)"
+# The headers above are git-ignored and rebuilt by CI. These two files are the
+# committed source of truth: the .tflite is the network, the JSON is its
+# geometry/normalisation/threshold. Keeping them in firmware/models/ means a
+# clean checkout can regenerate the headers and compile without ml/artifacts/.
+cp "$TFLITE" firmware/models/stage1_cnn_int8.tflite
+cp "$SIDECAR" firmware/models/stage1_model_params.json
+
 step "5/6  verify firmware decision logic against PyTorch (want PASS 129/129)"
 "$PY" -m ml.scripts.verify_firmware_logic
 
 step "6/6  done - now build and flash"
 cat <<'EOF'
 Next:
+    git add firmware/models/stage1_cnn_int8.tflite \
+            firmware/models/stage1_model_params.json
     cd firmware && pio run -t upload --upload-port COM3
 
 Then read the boot log. It reports the tensor arena actually used:
