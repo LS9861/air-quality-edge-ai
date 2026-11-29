@@ -15,7 +15,7 @@
 
 numpy>=1.24
 pandas>=2.0
-pytest>=8
+pytest>=9.2.0
 
 # Used only by ci/hw_test.py, which runs on the self-hosted hardware runner (or
 # locally). It is small, so keeping it here means one install command works for
