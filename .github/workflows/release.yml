@@ -86,7 +86,7 @@ jobs:
       # Pulls down the artifact produced by the build job. `path: dist` puts
       # firmware.bin, the merged image and SHA256SUMS.txt in ./dist.
       - name: Download the packaged firmware
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: firmware-release
           path: dist
