@@ -203,7 +203,7 @@ void loop()
         {
             env.weather_valid = true;
             env.weather_temp = wx.temp_c;
-            env.condition = wx.condition.c_str();
+            env.condition = wx.condition;   // copy, do not point into a temporary
         }
 
         display_update_env_ml(s_temp, s_hum, s_status,

@@ -302,6 +302,13 @@ void display_update_env_ml(float temp_c, float hum_pct, AirStatus status,
         oled.print(env.weather_temp, 0);
         oled.print("C");
     }
+    else
+    {
+        // Still draw the field when the fetch has not succeeded, so a
+        // missing reading is visible instead of silently shortening the
+        // line. "Gas(MQ):4095 Out:--C" = 20 of the 21 chars that fit.
+        oled.print(" Out:--C");
+    }
 
     oled.display();
 }

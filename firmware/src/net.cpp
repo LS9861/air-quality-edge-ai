@@ -82,6 +82,20 @@ static String owm_condition(JsonDocument &doc)
 static void fetch_weather()
 {
     last_weather_attempt = millis();
+
+    // A placeholder key produces HTTP 401 on every retry, forever, with
+    // nothing on screen to explain why (the display just draws "Out:--C").
+    // Catch it once, loudly, in the boot log, then stop calling the API.
+    static bool placeholder_warned = false;
+    if (!placeholder_warned &&
+        strcmp(OWM_API_KEY, "your-openweathermap-api-key") == 0)
+    {
+        placeholder_warned = true;
+        Serial.println("# NET: OWM_API_KEY is still the example placeholder");
+        Serial.println("# NET: weather disabled - set a real key in include/secrets.h");
+        return;
+    }
+
     if (WiFi.status() != WL_CONNECTED)
         return;
 

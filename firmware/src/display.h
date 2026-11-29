@@ -22,7 +22,8 @@ struct DisplayEnv
     int minute = 0;
     bool weather_valid = false;
     float weather_temp = 0.0f;
-    const char *condition = "--";
+    String condition = "--";   // String, not const char*: the source
+                               // buffer is a temporary in net.cpp
     const char *city = "Stuttgart";
 };
 
