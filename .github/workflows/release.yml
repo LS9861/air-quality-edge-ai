@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Same composite action as CI, so a release cannot be built with
       # different flags than the pull request that was tested.

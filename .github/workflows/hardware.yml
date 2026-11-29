@@ -65,7 +65,7 @@ jobs:
     steps:
       # Gets the exact commit you selected in the Run workflow dialog.
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # PlatformIO and pyserial are installed into this Python, per run. The
       # PlatformIO package cache in ~/.platformio survives between runs.
