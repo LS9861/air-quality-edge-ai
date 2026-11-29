@@ -480,6 +480,71 @@ def build_content(g):
         "paths remove that class of mistake.",
         colour=BLUE, bg=BOXBG)
 
+    P("7.0 The six stages, and which file does each", h2)
+    P("If you remember the project as <b>preprocess &rarr; train &rarr; "
+      "export &rarr; quantize &rarr; flash &rarr; test</b>, this table is "
+      "the map from that mental model to actual commands. Two entries are "
+      "not separate scripts: <b>preprocess</b> is a library called "
+      "<i>inside</i> training, and <b>export/quantize</b> are two halves of "
+      "one script.")
+    datatable([
+        ["Stage", "What happens", "Where it lives", "Section"],
+        ["<b>Preprocess</b>",
+         "Sentinel &minus;999 &rarr; NaN, per-recording median fill, cut "
+         "each recording into 50-row windows, pick the 15 channels in fixed "
+         "order, record which file each window came from",
+         "<font face='Courier'>ml/src/preprocess.py</font><br/>"
+         "<i>(called automatically &mdash; no command of its own)</i>",
+         "7.2, 10.4"],
+        ["<b>Train</b>",
+         "4-fold cross-validation, early stopping, write one checkpoint per "
+         "fold",
+         "<font face='Courier'>ml/src/training/stage1_cv.py</font>",
+         "7.3"],
+        ["<b>Export</b>",
+         "PyTorch weights &rarr; TensorFlow Lite <i>float32</i>",
+         "<font face='Courier'>ml/src/training/export_stage1.py</font><br/>"
+         "<i>(first half of the same run)</i>",
+         "7.4"],
+        ["<b>Quantize</b>",
+         "float32 &rarr; <i>int8</i>, 12,168 &rarr; 5,120 bytes, then emit "
+         "the two C headers",
+         "<font face='Courier'>export_stage1.py</font> +<br/>"
+         "<font face='Courier'>generate_norm_params.py</font> +<br/>"
+         "<font face='Courier'>generate_model_header.py</font>",
+         "7.4, 7.5"],
+        ["<b>Flash</b>",
+         "Compile firmware with the int8 model baked in, write to the board",
+         "<font face='Courier'>firmware/</font> via PlatformIO",
+         "7.7"],
+        ["<b>Test</b>",
+         "On the host: re-implement the C++ decision in Python and compare "
+         "with PyTorch. On the board: read the serial verdicts",
+         "<font face='Courier'>ml/scripts/verify_firmware_logic.py</font><br/>"
+         "<font face='Courier'>tools/serial_sniff.py</font>",
+         "7.6, 7.8"],
+    ], [24 * g["mm"], 58 * g["mm"], 62 * g["mm"], 24 * g["mm"]])
+    callout(
+        "The two things that most often cause confusion",
+        "<b>1. There is no &ldquo;preprocess&rdquo; command.</b> "
+        "<font face='Courier'>preprocess.py</font> is a library. It runs "
+        "automatically every time you train or verify. You never invoke it "
+        "directly, and you never need to. If you want to <i>see</i> what it "
+        "produced, use <font face='Courier'>preview_data.py</font> or "
+        "<font face='Courier'>check_recording.py</font>.<br/><br/>"
+        "<b>2. Export and quantize are one command.</b> "
+        "<font face='Courier'>export_stage1.py</font> writes float32 "
+        "<i>and</i> int8 in a single run. There is no separate "
+        "&ldquo;quantize&rdquo; step to remember &mdash; it is the second "
+        "half of §7.4.",
+        colour=GREEN, bg=colors.HexColor("#eefaf0"))
+    P("One further file to be aware of: <font face='Courier'>ml/"
+      "run_pipeline.py</font> is an older sklearn/RandomForest entry point "
+      "from before the two-stage design. <b>It is not part of this "
+      "pipeline.</b> Training happens in <font face='Courier'>stage1_cv.py"
+      "</font>. If you see <font face='Courier'>run_pipeline.py</font> "
+      "anywhere, ignore it.")
+
     P("7.1 Enter the environment", h2)
     codeblock("""
 cd /mnt/f/All_AboutProject/air-quality-edge-ai
@@ -487,9 +552,11 @@ source venv_py312/bin/activate        # optional
 python -V                             # expect Python 3.12.x
 """)
 
-    P("7.2 Step 1 &mdash; check data before anything else", h2)
-    P("Never train on a recording you have not checked. Read-only, and safe "
-      "to run on a file that is still being written.")
+    P("7.2 PREPROCESS check &mdash; validate data before anything else", h2)
+    P("This is the stage that <font face='Courier'>preprocess.py</font> "
+      "will later act on. Running it first is what stops a corrupt or "
+      "truncated recording from silently poisoning training. Read-only, and "
+      "safe to run on a file that is still being written.")
     codeblock("""
 # Per-file QC: rows, duration, n03 percentiles, windows in the target
 # band, corrupt-row sentinels, duplicates.
@@ -503,7 +570,10 @@ venv_py312/bin/python ml/scripts/band_coverage.py
         "Accept a new file only if the '< 450' count is 0 and most windows "
         "land in 450-800.")
 
-    P("7.3 Step 2 &mdash; train (cross-validation)", h2)
+    P("7.3 TRAIN &mdash; cross-validation", h2)
+    P("This runs <b>preprocess</b> internally (clean &rarr; window &rarr; "
+      "15 channels) and then trains the 2-class CNN. You do not run "
+      "preprocess as a separate command.")
     codeblock("""
 export PYTHONPATH=.
 venv_py312/bin/python -m ml.src.training.stage1_cv \\
@@ -517,7 +587,9 @@ venv_py312/bin/python -m ml.src.training.stage1_cv \\
       "wrote ml/artifacts/stage1_cv_newdata_metrics.json</font>. Each fold "
       "also writes a checkpoint named after the files it held out.")
 
-    P("7.4 Step 3 &mdash; export and quantize", h2)
+    P("7.4 EXPORT + QUANTIZE &mdash; one command, two outputs", h2)
+    P("This single run writes the float32 model <i>and</i> the int8 model. "
+      "There is no separate quantize step.")
     codeblock("""
 export PYTHONPATH=.
 venv_py312/bin/python -m ml.src.training.export_stage1 \\
@@ -533,10 +605,11 @@ venv_py312/bin/python -m ml.src.training.export_stage1 \\
       "</font>. Expect roughly: float32 12 KB, int8 5 KB, int8 test "
       "accuracy equal to PyTorch.")
 
-    P("7.5 Step 4 &mdash; regenerate the firmware headers", h2)
-    P("Both headers are generated and both must be regenerated whenever the "
-      "model changes. Skipping either produces a device that runs the old "
-      "model.")
+    P("7.5 QUANTIZE (part 2) &mdash; regenerate the firmware headers", h2)
+    P("The int8 model exists after 7.4, but the firmware cannot see it yet. "
+      "It needs two generated C headers. Both must be regenerated whenever "
+      "the model changes; skipping either produces a device that runs the "
+      "old model.")
     codeblock("""
 export PYTHONPATH=.
 
@@ -552,10 +625,11 @@ venv_py312/bin/python -m ml.src.training.generate_model_header \\
     --name g_air_quality_model
 """)
 
-    P("7.6 Step 5 &mdash; verify firmware logic on the host", h2)
+    P("7.6 TEST (part 1) &mdash; verify firmware logic on the host", h2)
     P("Do this before flashing. It re-implements the C++ decision path in "
       "Python using the generated header's constants, with int8 round "
-      "trips, and compares against PyTorch.")
+      "trips, and compares against PyTorch. This catches a broken header or "
+      "a mismatched threshold before anything reaches the board.")
     codeblock("""
 export PYTHONPATH=.
 venv_py312/bin/python ml/scripts/verify_firmware_logic.py \\
@@ -565,7 +639,7 @@ venv_py312/bin/python ml/scripts/verify_firmware_logic.py \\
 """,
         "Pass condition: 'decision agreement : 1.0000' and 'RESULT: PASS'.")
 
-    P("7.7 Step 6 &mdash; build and flash", h2)
+    P("7.7 FLASH &mdash; build and upload", h2)
     P("PlatformIO is not on the PATH. Use the full path to <font "
       "face='Courier'>pio.exe</font> from PowerShell, not from WSL.")
     codeblock("""
@@ -579,7 +653,7 @@ cd F:\\All_AboutProject\\air-quality-edge-ai\\firmware
         "Upload speed is pinned to 115200 in platformio.ini; the C3 USB-CDC "
         "port drops 460800.")
 
-    P("7.8 Step 7 &mdash; test on hardware", h2)
+    P("7.8 TEST (part 2) &mdash; read the verdicts off the board", h2)
     P("<font face='Courier'>pio device monitor</font> needs an interactive "
       "terminal and fails when piped. A helper that releases the port "
       "cleanly on exit ships with the repo:")
@@ -821,11 +895,19 @@ python tools/serial_sniff.py COM3 1200 > session.csv
     datatable([
         ["File", "Role"],
         ["src/config.py", "PipelineConfig: window size, stride, split mode."],
-        ["src/dataset.py", "Discovers and loads <font face='Courier'>"
-         "data/raw/&lt;class&gt;/*.csv</font>."],
+        ["src/dataset.py",
+         "Discovers and loads <font face='Courier'>data/raw/&lt;class&gt;/*"
+         ".csv</font> and tags every row with its source file, which is "
+         "what makes file-level (honest) splitting possible."],
         ["src/preprocess.py",
-         "Cleaning, smearing, window construction, feature-column "
-         "selection."],
+         "<b>The preprocess stage.</b> Turns the &minus;999 sentinel into "
+         "NaN, fills gaps with each recording's own median, cuts recordings "
+         "into 50-row windows, and fixes the 15-channel order. Called by "
+         "training and verification &mdash; never run as its own command."],
+        ["run_pipeline.py",
+         "<b>Legacy, not part of this pipeline.</b> An older "
+         "sklearn/RandomForest entry point from before the two-stage "
+         "design. Kept only for reference."],
         ["training/stage1_cv.py",
          "<b>The training entry point.</b> Fold construction, early "
          "stopping, per-fold checkpoints. Contains the mode-safe and "
@@ -941,28 +1023,32 @@ cp archive/artifacts_20261129/stage1_cv_good_6+moderate_1+poor_2_wd3.pt \\
 
     # ------------------------------------------------- 12. quick ref card
     P("12. Quick reference card", h1)
-    P("The whole pipeline on one page. Assumes the data is already in "
-      "data/raw/.")
+    P("The whole pipeline on one page, labelled with the six stage names so "
+      "it matches the way you think about the project. Preprocess has no "
+      "command of its own &mdash; it runs inside train. Export and quantize "
+      "are both produced by step 3.")
     codeblock("""
 # ---------- WSL ----------
 cd /mnt/f/All_AboutProject/air-quality-edge-ai
 export PYTHONPATH=.
 
-# 1. check data
+# [PREPROCESS check] see the data before preprocess acts on it
 venv_py312/bin/python ml/scripts/check_recording.py <csv>
 venv_py312/bin/python ml/scripts/band_coverage.py
 
-# 2. train (4-fold CV)
+# [preprocess.py runs INSIDE this step - no command of its own]
+# [TRAIN] 4-fold CV -> one checkpoint per fold -> metrics JSON
 venv_py312/bin/python -m ml.src.training.stage1_cv \\
     --mode-safe-folds --rotate-test \\
     --output ml/artifacts/stage1_cv_newdata.pt
 
-# 3. export + quantize
+# [EXPORT] PyTorch -> float32 tflite   and   [QUANTIZE] -> int8 tflite
+# (one command produces BOTH files)
 venv_py312/bin/python -m ml.src.training.export_stage1 \\
     --checkpoint "ml/artifacts/stage1_cv_good_7+moderate_10+poor_1_wd3.pt" \\
     --output-dir ml/artifacts --test-shift 0
 
-# 4. regenerate firmware headers
+# [QUANTIZE part 2] int8 model -> the two C headers the firmware needs
 venv_py312/bin/python -m ml.src.training.generate_norm_params \\
     --params ml/artifacts/tflite/stage1_model_params.json \\
     --out firmware/include/aq_norm_params.h
@@ -970,7 +1056,7 @@ venv_py312/bin/python -m ml.src.training.generate_model_header \\
     --tflite ml/artifacts/tflite/stage1_cnn_int8.tflite \\
     --out firmware/include/aq_model_data.h --name g_air_quality_model
 
-# 5. verify against PyTorch
+# [TEST part 1] re-implement the C++ decision in Python, compare with PyTorch
 venv_py312/bin/python ml/scripts/verify_firmware_logic.py \\
     --checkpoint "ml/artifacts/stage1_cv_good_7+moderate_10+poor_1_wd3.pt" \\
     --header firmware/include/aq_norm_params.h --test-shift 0
@@ -978,12 +1064,12 @@ venv_py312/bin/python ml/scripts/verify_firmware_logic.py \\
 # ---------- PowerShell ----------
 cd F:\\All_AboutProject\\air-quality-edge-ai\\firmware
 
-# 6. build + flash
+# [FLASH] build + upload
 & "$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe" run
 & "$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe" run -t upload \\
     --upload-port COM3
 
-# 7. observe
+# [TEST part 2] read the verdicts off the board
 cd ..
 python tools/serial_sniff.py COM3 30
 """)
