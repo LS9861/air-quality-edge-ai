@@ -62,7 +62,7 @@ jobs:
       # Installs Python and caches pip downloads between runs. The cache key is
       # requirements-dev.txt, so changing a dependency invalidates it.
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
