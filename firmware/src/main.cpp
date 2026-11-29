@@ -158,6 +158,10 @@ void loop()
                     if (i) Serial.print('/');
                     Serial.print((int)lroundf(probs[i] * 100.0f));
                 }
+                // Stage-2 input, logged so the threshold decision can be
+                // checked against the raw CSV without re-flashing.
+                Serial.print(" med_n03=");
+                Serial.print((int)lroundf(aq_model_last_median_n03()));
                 Serial.println();
             }
             else

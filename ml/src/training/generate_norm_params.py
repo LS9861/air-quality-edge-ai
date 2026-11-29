@@ -23,8 +23,16 @@ RED_FLAG = "Auto-generated - do not edit by hand."
 
 
 def _c_float(v: float) -> str:
-    """Format a float with enough precision for int8 quantisation to match."""
-    return f"{v:.10g}f"
+    """Format a float with enough precision for int8 quantisation to match.
+
+    Always emits a decimal point: `4537f` is a valid C literal but not valid
+    C++, and `<cmath>` does not rescue it ("unable to find numeric literal
+    operator operator\"\"f"). The firmware is compiled as C++.
+    """
+    s = f"{v:.10g}"
+    if "." not in s and "e" not in s and "E" not in s:
+        s += ".0"
+    return f"{s}f"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -105,6 +113,23 @@ def main(argv: list[str] | None = None) -> int:
     L += [
         "};",
         "",
+    ]
+
+    # Stage-2 cutoff, for two-stage models. Emitted from the params file rather
+    # than typed by hand so that regenerating the header cannot silently drop
+    # the constant the firmware actually decides moderate vs poor with.
+    thr = p.get("poor_n03_threshold")
+    if thr is not None:
+        L += [
+            "// ---- stage-2 decision: moderate vs poor (two-stage model) ----",
+            "// Midpoint of the empty gap between the classes in raw n0.3.",
+            "// Compare against the MEDIAN n0.3 over the window on device - never",
+            "// an instantaneous reading, so one spike cannot flip the verdict.",
+            f"static constexpr float {pfx}_POOR_N03_THRESHOLD = {_c_float(thr)};",
+            "",
+        ]
+
+    L += [
         f"#endif  // {guard}",
         "",
     ]

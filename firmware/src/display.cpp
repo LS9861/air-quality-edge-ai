@@ -1,6 +1,7 @@
 #include "config.h"
 #include "display.h"
 #include "i2c_scan.h"
+#include "aq_norm_params.h"   // AQ_POOR_N03_THRESHOLD (stage-2 cutoff)
 #include <Arduino.h>
 #include <Wire.h>
 #include <Adafruit_GFX.h>
@@ -54,14 +55,33 @@ const char *display_status_text(AirStatus status)
     }
 }
 
-// Interim heuristic: adjust thresholds after collecting GOOD/MODERATE/POOR data.
+// Fallback heuristic, used only for the first ~100 s after boot while the CNN
+// window fills, and when inference is disabled.
+//
+// These numbers are measured, not guessed (ml/src/training/class_ranges.py over
+// every recording in data/raw):
+//
+//   n03   good  p05 157  med  273  p95   448  max    624
+//         mod   p05 675  med 1367  p95  3276  max   3900
+//         poor  p05 5797 med 9624  p95 16081  max  24926
+//
+// The moderate/poor boundary is a wide empty gap; AQ_POOR_N03_THRESHOLD is its
+// midpoint and is the same constant the stage-2 decision uses. The
+// good/moderate boundary is genuinely narrow and overlapping, which is exactly
+// why the CNN decides that one and this function is only a fallback.
 AirStatus display_compute_status(int mq135_raw, uint16_t pm25_atm, uint16_t n03)
 {
-    // POOR: strong signal on any channel
-    if (mq135_raw > 450 || pm25_atm > 35 || n03 > 300)
+    (void)mq135_raw; // kept for API compatibility; cannot separate the classes
+    (void)pm25_atm;
+
+    // POOR: the same cutoff stage 2 applies. Do NOT fold pm25_atm or mq135_raw
+    // into this test: both overlap good with moderate/moderate (mq135_raw good
+    // p95 686 > moderate p05 435), so they would report POOR on clean air.
+    if (n03 >= AQ_POOR_N03_THRESHOLD)
         return AIR_POOR;
-    // MODERATE: elevated
-    if (mq135_raw > 380 || pm25_atm > 15 || n03 > 150)
+    // MODERATE: above every `good` window measured (good max 624). Set
+    // permissively because this is a fallback, not the classifier.
+    if (n03 > 550)
         return AIR_MODERATE;
     return AIR_GOOD;
 }

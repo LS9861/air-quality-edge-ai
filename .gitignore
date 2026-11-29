@@ -68,3 +68,8 @@ firmware/include/secrets.h
 Thumbs.db
 desktop.ini
 
+# ---- Archive (removed work kept for recovery, NOT part of the pipeline) ----
+# Frozen copies of pruned checkpoints/scripts. Large and deliberately out of
+# version control; see archive/README.md. Move to external storage or delete
+# once you are satisfied nothing needed was lost.
+archive/

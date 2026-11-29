@@ -4,10 +4,22 @@
 #include "display.h" // AirStatus
 
 // ============================================================
-// Air-quality CNN inference (TFLite Micro)
+// Air-quality classifier (TFLite Micro) - TWO STAGE
 // ============================================================
-// Wraps a quantised (int8) 1D-CNN that classifies the last WINDOW samples of
-// sensor data into GOOD / MODERATE / POOR.
+
+// The 3-class verdict GOOD / MODERATE / POOR is composed from two decisions:
+//
+//   stage 1  a 2-class CNN (not_good vs good) over the last WINDOW samples
+//   stage 2  median n0.3 over the same window compared against
+//            AQ_POOR_N03_THRESHOLD (moderate vs poor)
+//
+// Stage 2 is a measured threshold, not learned: the moderate/poor boundary is a
+// wide empty gap in the raw sensor data (moderate max ~3,900 vs poor min ~5,800
+// counts), so a CNN adds nothing there but costs accuracy. The good/moderate
+// boundary is genuinely narrow and overlapping, which is why the CNN decides it.
+//
+// The median (not the newest sample) is used, so one sensor spike cannot flip
+// the verdict.
 //
 // The model expects, per timestep, 15 channels in this exact order:
 //   pm1_cf1, pm25_cf1, pm10_cf1, pm1_atm, pm25_atm, pm10_atm,
@@ -29,7 +41,7 @@
 // (check the serial log - it prints how many bytes were actually needed).
 bool aq_model_init();
 
-// Add one timestep. Channels must be in AQ_*_N_CHANNELS order. Readings that
+// Add one timestep. Channels must be in the order above. Readings that
 // failed should be passed as the sentinel already used by the sensors layer
 // (DHT_ERROR_VALUE); they are clamped rather than propagated as NaN.
 void aq_model_push(uint16_t pm1_cf1, uint16_t pm25_cf1, uint16_t pm10_cf1,
@@ -44,13 +56,19 @@ int aq_model_fill();
 // True once a full window is available.
 bool aq_model_ready();
 
-// Run inference over the current window.
-// `probs` (optional, length NUM_CLASSES) receives the class probabilities.
-// Returns the winning class. Only meaningful when aq_model_ready() is true.
+// Run the two-stage classification over the current window.
+// `probs` (optional, length NUM_CLASSES = 3) receives GOOD / MODERATE / POOR
+// probabilities. Only the branch that was taken carries mass: the CNN does not
+// separate moderate from poor, so the losing branch reports 0.
+// Returns the composed class. Only meaningful when aq_model_ready() is true.
 AirStatus aq_model_predict(float *probs = nullptr);
 
-// Convenience: the inference calls needed, plus a confidence value.
+// Confidence of the class actually reported.
 float aq_model_last_confidence();
+
+// Median raw n0.3 over the window - the value stage 2 compared against
+// AQ_POOR_N03_THRESHOLD. Useful for the serial log; 0 until the window fills.
+float aq_model_last_median_n03();
 
 // Reset the ring buffer (e.g. after a long gap, so stale samples don't linger).
 void aq_model_reset();

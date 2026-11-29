@@ -34,6 +34,10 @@ _BUILTIN_NAMES = {
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Inspect a .tflite model for TFLM.")
     p.add_argument("--path", required=True)
+    p.add_argument("--params", default=None,
+                   help="Sidecar params JSON (default: model_params.json next "
+                        "to the .tflite). Point at stage1_model_params.json to "
+                        "audit the two-stage model.")
     args = p.parse_args(argv)
 
     try:
@@ -106,10 +110,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("All ops have TFLM reference kernels.")
 
-    sidecar = path.parent / "model_params.json"
+    # Choose the sidecar: an explicit --params wins over whatever file happens
+    # to sit next to the .tflite. Without this, auditing the 2-class model
+    # silently printed the 3-class class names and quantisation scales.
+    sidecar = Path(args.params) if args.params else path.parent / "model_params.json"
     if sidecar.exists():
         params = json.loads(sidecar.read_text())
-        print(f"\nclass_names : {params['class_names']}")
+        print(f"\nsidecar     : {sidecar.name}")
+        print(f"class_names : {params['class_names']}")
         print(f"feature_cols: {params['feature_cols']}")
         print(f"layout      : {params['layout']}")
         print(f"input_scale : {params['input_scale']:.6f}  "
