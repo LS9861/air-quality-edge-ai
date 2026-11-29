@@ -70,7 +70,7 @@ jobs:
       # PlatformIO and pyserial are installed into this Python, per run. The
       # PlatformIO package cache in ~/.platformio survives between runs.
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
